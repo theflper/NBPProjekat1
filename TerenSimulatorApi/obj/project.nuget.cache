@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "dgSpecHash": "Eq7qKzrlsX0=",
+  "success": true,
+  "projectFilePath": "D:\\mein1\\NBP\\ProjekatHibrid\\TerenSimulatorApi\\TerenSimulatorApi.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Korisnik\\.nuget\\packages\\microsoft.aspnetcore.openapi\\9.0.16\\microsoft.aspnetcore.openapi.9.0.16.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\microsoft.extensions.dependencyinjection.abstractions\\10.0.5\\microsoft.extensions.dependencyinjection.abstractions.10.0.5.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\microsoft.extensions.logging.abstractions\\10.0.5\\microsoft.extensions.logging.abstractions.10.0.5.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\microsoft.openapi\\1.6.17\\microsoft.openapi.1.6.17.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\neo4j.driver\\6.4.0\\neo4j.driver.6.4.0.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\respite\\3.4.5\\respite.3.4.5.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\stackexchange.redis\\3.4.5\\stackexchange.redis.3.4.5.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\system.diagnostics.diagnosticsource\\10.0.5\\system.diagnostics.diagnosticsource.10.0.5.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\system.io.hashing\\10.0.12\\system.io.hashing.10.0.12.nupkg.sha512",
+    "C:\\Users\\Korisnik\\.nuget\\packages\\system.io.pipelines\\10.0.5\\system.io.pipelines.10.0.5.nupkg.sha512"
+  ],
+  "logs": []
+}

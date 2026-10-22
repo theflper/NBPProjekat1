@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <title>Teren Simulator - Web</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: grid; grid-template-columns: minmax(320px, 500px) minmax(280px, 320px) minmax(300px, 360px); align-items: start; gap: 20px; padding: 20px; background: #f4f4f9; }
+        #canvasContainer { width: 100%; aspect-ratio: 1; border: 2px solid #333; background: white; }
+        canvas { display: block; width: 100%; height: 100%; cursor: pointer; }
+        .panel { display: flex; flex-direction: column; gap: 8px; width: auto; }
+        button { padding: 9px; font-weight: bold; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
+        button:hover { background: #0056b3; }
+        button.secondary { background: #6c757d; }
+        button.secondary:hover { background: #5a6268; }
+        input { padding: 7px; }
+        .row { display: flex; gap: 8px; }
+        .row > * { flex: 1; }
+        #openLevelDialog { width: min(440px, calc(100vw - 40px)); border: 1px solid #999; padding: 0; }
+        #openLevelDialog::backdrop { background: rgb(0 0 0 / 45%); }
+        .dialog-content { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+        .dialog-content h2 { margin: 0; font-size: 20px; }
+        #levelSearch { box-sizing: border-box; width: 100%; }
+        #levelList { max-height: 320px; overflow-y: auto; border: 1px solid #bbb; }
+        .level-option { display: block; width: 100%; border-radius: 0; text-align: left; background: white; color: #222; font-weight: normal; }
+        .level-option:hover, .level-option[aria-selected="true"] { background: #e4efff; color: #111; }
+        #levelListMessage { margin: 0; padding: 12px; color: #555; }
+        .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+        .analysis-tools { border-left: 1px solid #bbb; margin: 0; padding-left: 16px; }
+        .analysis-tools h3 { margin: 4px 0; font-size: 18px; }
+        .analysis-tools h4 { margin: 12px 0 4px; font-size: 15px; }
+        .analysis-tools output { display: block; white-space: pre-line; overflow-wrap: anywhere; color: #333; }
+        @media (max-width: 1000px) {
+            body { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr); }
+            #canvasContainer { grid-column: 1; grid-row: 1 / span 2; }
+            .panel, .analysis-tools { grid-column: 2; }
+            .analysis-tools { border-left: 0; border-top: 1px solid #bbb; padding: 12px 0 0; }
+        }
+        @media (max-width: 760px) {
+            body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+            #canvasContainer, .panel, .analysis-tools { grid-column: 1; grid-row: auto; }
+            #canvasContainer { width: min(100%, 500px); justify-self: center; }
+        }
+    </style>
+</head>
+<body>
+    <div id="canvasContainer">
+        <canvas id="terenCanvas" width="500" height="500"></canvas>
+    </div>
+
+    <div class="panel">
+        <h2>Kontrole Terena</h2>
+        <div class="row">
+            <label>Širina (M): <input type="number" id="inputM" value="8" min="4" max="25"></label>
+            <label>Visina (N): <input type="number" id="inputN" value="8" min="4" max="25"></label>
+        </div>
+        <button onclick="inicijalizujGrid()">Kreiraj novi grid</button>
+        <hr>
+        <label>Naziv nivoa: <input type="text" id="nazivNivoa" value="Nivo1"></label>
+        
+        <div class="row">
+            <button onclick="snimiNivo()" title="Ctrl+S">Save</button>
+            <button onclick="snimiNivoAs()" class="secondary" title="Ctrl+Shift+S">Save As</button>
+        </div>
+        
+        <button onclick="otvoriDijalogNivoa()" class="secondary" title="Ctrl+O">Open (Učitaj)</button>
+        
+        <div class="row">
+            <button onclick="izvrsiUndo()" class="secondary" title="Ctrl+Z">Undo</button>
+            <button onclick="izvrsiRedo()" class="secondary" title="Ctrl+Y">Redo</button>
+        </div>
+
+        <button onclick="analizirajNivo()" style="background:#28a745; margin-top: 10px;">Pokreni Hamilton analizu</button>
+        
+        <div id="rezultat" style="margin-top: 10px; font-weight: bold; color: #333; word-break: break-all;"></div>
+    </div>
+
+    <section class="analysis-tools" aria-labelledby="graphAnalysisTitle">
+            <h3 id="graphAnalysisTitle">Analiza grafa</h3>
+
+            <h4>Ciklusi</h4>
+            <label>Dužina ciklusa (broj veza):
+                <input id="cycleLength" type="number" min="3" max="3" value="3">
+            </label>
+            <button id="cyclesButton" type="button" onclick="pronadjiCikluse()">Pronađi cikluse</button>
+            <output id="cyclesResult" aria-live="polite"></output>
+
+            <h4>Najkraći put</h4>
+            <div class="row">
+                <label>Od ostrva:
+                    <input id="pathStart" type="number" min="1" value="1">
+                </label>
+                <label>Do ostrva:
+                    <input id="pathEnd" type="number" min="1" value="2">
+                </label>
+            </div>
+            <label>Najviše koraka (prazno = automatski):
+                <input id="pathMaxSteps" type="number" min="0" placeholder="Automatski">
+            </label>
+            <p id="pathLimitInfo" aria-live="polite">Automatski limit: 0 koraka</p>
+            <button id="pathButton" type="button" onclick="pronadjiNajkraciPut()">Pronađi najkraći put</button>
+            <output id="pathResult" aria-live="polite"></output>
+
+            <h4>Povezanost i stepen</h4>
+            <button id="componentsButton" type="button" onclick="pronadjiKomponente()">Najveća komponenta i nepovezana ostrva</button>
+            <output id="componentsResult" aria-live="polite"></output>
+            <button id="degreeButton" type="button" onclick="pronadjiNajveciStepen()">Ostrva sa najvećim stepenom</button>
+            <output id="degreeResult" aria-live="polite"></output>
+    </section>
+
+    <dialog id="openLevelDialog" aria-labelledby="openLevelTitle">
+        <div class="dialog-content">
+            <h2 id="openLevelTitle">Otvori nivo</h2>
+            <input id="levelSearch" type="search" placeholder="Pretraži nivoe" aria-label="Pretraži nivoe">
+            <div id="levelList" role="listbox" aria-label="Sačuvani nivoi"></div>
+            <p id="levelListMessage" aria-live="polite"></p>
+            <div class="dialog-actions">
+                <button type="button" class="secondary" onclick="document.getElementById('openLevelDialog').close()">Otkaži</button>
+                <button type="button" id="openSelectedLevel" disabled>Otvori</button>
+            </div>
+        </div>
+    </dialog>
+
+    <script src="script.js"></script>
+</body>
+</html>

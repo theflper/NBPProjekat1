@@ -1,0 +1,22 @@
+@TerenSimulatorApi_HostAddress = http://localhost:5013
+@level = default_nivo
+
+### Island IDs in the saved graph
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/ostrva
+Accept: application/json
+
+### Cycles of a requested length
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/ciklusi?duzina=3&limit=10
+Accept: application/json
+
+### Shortest path; default maximum is island count minus one
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/najkraci-put?od=1&doOstrva=2
+Accept: application/json
+
+### Largest connected component and islands outside it
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/komponente
+Accept: application/json
+
+### Islands with the largest degree
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/najveci-stepen
+Accept: application/json

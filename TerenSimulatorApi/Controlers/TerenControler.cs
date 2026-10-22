@@ -1,0 +1,199 @@
+using Microsoft.AspNetCore.Mvc;
+using System.ComponentModel.DataAnnotations;
+using TerenSimulatorApi.Models;
+using TerenSimulatorApi.Services;
+
+namespace TerenSimulatorApi.Controllers
+{
+    [ApiController]
+    [Route("api/[controller]")]
+    public class TerenController : ControllerBase
+    {
+        private readonly RedisService _redisService;
+        private readonly INeo4jService _neo4jService;
+
+        public TerenController(RedisService redisService, INeo4jService neo4jService)
+        {
+            _redisService = redisService;
+            _neo4jService = neo4jService;
+        }
+
+        [HttpPost("obradi-teren")]
+        public async Task<IActionResult> ObradiTeren([FromBody] GridRequestDto request)
+        {
+            byte[] bajtNiz = request.ToByteArray();
+            
+            var teren = new Teren(request.Sirina, request.Visina, bajtNiz);
+            
+            // OBAVEZNO pozivamo analizu da se popune Ostrva i Veze unutar objekta Teren!
+            teren.DetektujOstrva();
+            var veze = teren.PronadjiVezeMostova();
+
+            var rezultat = new PodaciGrida
+            {
+                Sirina = request.Sirina,
+                Visina = request.Visina,
+                GridBitMemorija = PodaciGrida.FromByteArray(bajtNiz, request.Sirina, request.Visina), // Vraćamo čist int[] ka JS-u
+                Ostrva = teren.Ostrva,
+                Veze = veze
+            };
+
+            if (request.PrethodnoGridBitMemorija != null &&
+                request.PrethodnoGridBitMemorija.Length == request.Sirina * request.Visina)
+            {
+                await _redisService.SacuvajUndoAsync(request.IstorijaId, new PodaciGrida
+                {
+                    Sirina = request.Sirina,
+                    Visina = request.Visina,
+                    GridBitMemorija = request.PrethodnoGridBitMemorija
+                });
+            }
+
+            return Ok(rezultat);
+        }
+
+        [HttpPost("snimi/{naziv}")]
+        public async Task<IActionResult> SnimiNivo(string naziv, [FromBody] GridRequestDto request)
+        {
+            byte[] bajtNiz = request.ToByteArray();
+            var teren = new Teren(request.Sirina, request.Visina, bajtNiz);
+            
+            // OBAVEZNO pozivamo analizu i za snimanje u baze!
+            teren.DetektujOstrva();
+            var veze = teren.PronadjiVezeMostova();
+
+            var podaci = new PodaciGrida
+            {
+                Sirina = request.Sirina,
+                Visina = request.Visina,
+                GridBitMemorija = PodaciGrida.FromByteArray(bajtNiz, request.Sirina, request.Visina), // Vraćamo čist int[] ka JS-u
+                Ostrva = teren.Ostrva,
+                Veze = veze
+            };
+
+            await _redisService.SnimiNivoAsync(naziv, podaci);
+            await _neo4jService.SnimiGrafZaNivoAsync(naziv, teren.Ostrva, veze);
+
+            return Ok(new { poruka = $"Nivo '{naziv}' uspešno sačuvan u Redis i Neo4j!", data = podaci });
+        }
+
+        [HttpPost("undo")]
+        public async Task<IActionResult> Undo([FromBody] GridRequestDto request)
+        {
+            var trenutno = new PodaciGrida
+            {
+                Sirina = request.Sirina,
+                Visina = request.Visina,
+                GridBitMemorija = request.GridBitMemorija // Već je int[]
+            };
+
+            var prethodno = await _redisService.PopUndoAsync(request.IstorijaId, trenutno);
+            if (prethodno == null) return BadRequest(new { poruka = "Nema više koraka za Undo!" });
+            return Ok(AnalizirajGrid(prethodno));
+        }
+
+        [HttpPost("redo")]
+        public async Task<IActionResult> Redo([FromBody] GridRequestDto request)
+        {
+            var trenutno = new PodaciGrida
+            {
+                Sirina = request.Sirina,
+                Visina = request.Visina,
+                GridBitMemorija = request.GridBitMemorija // Već je int[]
+            };
+
+            var sledece = await _redisService.PopRedoAsync(request.IstorijaId, trenutno);
+            if (sledece == null) return BadRequest(new { poruka = "Nema više koraka za Redo!" });
+
+            return Ok(AnalizirajGrid(sledece));
+        }
+
+        [HttpPost("istorija/ocisti")]
+        public async Task<IActionResult> OcistiIstoriju([FromQuery] string istorijaId)
+        {
+            await _redisService.OcistiIstorijuAsync(istorijaId);
+            return NoContent();
+        }
+
+        [HttpGet("ucitaj/{naziv}")]
+        public async Task<IActionResult> UcitajNivo(string naziv)
+        {
+            var data = await _redisService.UcitajNivoAsync(naziv);
+            if (data == null) return NotFound($"Nivo '{naziv}' nije pronađen!");
+            return Ok(data);
+        }
+
+        [HttpGet("nivoi")]
+        public async Task<IActionResult> UcitajNaziveNivoa()
+        {
+            return Ok(await _redisService.UcitajNaziveNivoaAsync());
+        }
+
+        [HttpGet("analiza/{naziv}")]
+        public async Task<IActionResult> Analiziraj(string naziv)
+        {
+            var putanja = await _neo4jService.PronadjiHamiltonovPutAsync(naziv);
+            return Ok(new { uspesno = putanja.Count > 0, putanja });
+        }
+
+        [HttpGet("analiza/{naziv}/ciklusi")]
+        public async Task<IActionResult> PronadjiCikluse(
+            string naziv,
+            [FromQuery, Range(3, 625)] int duzina,
+            [FromQuery, Range(1, 20)] int limit = 10,
+            CancellationToken cancellationToken = default)
+        {
+            var rezultat = await _neo4jService.PronadjiCikluseAsync(naziv, duzina, limit, cancellationToken);
+            return Ok(rezultat);
+        }
+
+        [HttpGet("analiza/{naziv}/ostrva")]
+        public async Task<IActionResult> UcitajIdOstrva(
+            string naziv,
+            CancellationToken cancellationToken)
+        {
+            var rezultat = await _neo4jService.UcitajIdOstrvaAsync(naziv, cancellationToken);
+            return Ok(rezultat);
+        }
+
+        [HttpGet("analiza/{naziv}/najkraci-put")]
+        public async Task<IActionResult> PronadjiNajkraciPut(
+            string naziv,
+            [FromQuery, Range(1, 625)] int od,
+            [FromQuery, Range(1, 625)] int doOstrva,
+            [FromQuery, Range(0, 624)] int? maxKoraka,
+            CancellationToken cancellationToken = default)
+        {
+            var rezultat = await _neo4jService.PronadjiNajkraciPutAsync(
+                naziv, od, doOstrva, maxKoraka, cancellationToken);
+            return Ok(rezultat);
+        }
+
+        [HttpGet("analiza/{naziv}/komponente")]
+        public async Task<IActionResult> PronadjiPovezaneKomponente(
+            string naziv,
+            CancellationToken cancellationToken)
+        {
+            var rezultat = await _neo4jService.PronadjiPovezaneKomponenteAsync(naziv, cancellationToken);
+            return Ok(rezultat);
+        }
+
+        [HttpGet("analiza/{naziv}/najveci-stepen")]
+        public async Task<IActionResult> PronadjiNajveciStepen(
+            string naziv,
+            CancellationToken cancellationToken)
+        {
+            var rezultat = await _neo4jService.PronadjiNajveciStepenAsync(naziv, cancellationToken);
+            return Ok(rezultat);
+        }
+
+        private static PodaciGrida AnalizirajGrid(PodaciGrida podaci)
+        {
+            var teren = new Teren(podaci.Sirina, podaci.Visina, podaci.ToByteArray());
+            teren.DetektujOstrva();
+            podaci.Ostrva = teren.Ostrva;
+            podaci.Veze = teren.PronadjiVezeMostova();
+            return podaci;
+        }
+    }
+}
