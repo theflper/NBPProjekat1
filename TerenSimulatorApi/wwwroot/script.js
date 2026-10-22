@@ -22,8 +22,10 @@ async function inicijalizujGrid() {
     bitMemorija = new Array(ukupnoCelija).fill(0); // Jedan int po ćeliji; pakovanje radi API za Redis.
     ostrva = [];
     istorijaId = `${sessionId}:grid:${crypto.randomUUID()}`;
+    resetujFormuAnalizeGrafa();
     await ocistiIstoriju();
     await osveziOstrva();
+    await osveziBrojOstrvaGrafa(true);
 }
 
 function vratiStanje(x, y) {
@@ -250,7 +252,7 @@ async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.tr
     bitMemorija = data.gridBitMemorija;
     ostrva = data.ostrva;
     document.getElementById("nazivNivoa").value = naziv;
-    await osveziBrojOstrvaGrafa();
+    await osveziBrojOstrvaGrafa(true);
     istorijaId = `${sessionId}:nivo:${naziv}`;
     await ocistiIstoriju();
     
@@ -267,6 +269,24 @@ document.getElementById("openSelectedLevel").addEventListener("click", async () 
         document.getElementById("openLevelDialog").close();
     }
 });
+
+function resetujFormuAnalizeGrafa() {
+    const cycleLength = document.getElementById("cycleLength");
+    const pathStart = document.getElementById("pathStart");
+    const pathEnd = document.getElementById("pathEnd");
+    const pathMaxSteps = document.getElementById("pathMaxSteps");
+
+    cycleLength.value = "3";
+    pathStart.value = "1";
+    pathEnd.value = "2";
+    pathMaxSteps.value = "";
+
+    document.getElementById("cyclesResult").textContent = "";
+    document.getElementById("pathResult").textContent = "";
+    document.getElementById("componentsResult").textContent = "";
+    document.getElementById("degreeResult").textContent = "";
+    document.getElementById("pathLimitInfo").textContent = "Automatski limit: 0 koraka";
+}
 
 function azurirajGraniceAnalize() {
     let brojOstrva = graphIslandIds.length;
@@ -301,7 +321,11 @@ function azurirajGraniceAnalize() {
     document.getElementById("degreeButton").disabled = brojOstrva === 0;
 }
 
-async function osveziBrojOstrvaGrafa() {
+async function osveziBrojOstrvaGrafa(resetujFormular = false) {
+    if (resetujFormular) {
+        resetujFormuAnalizeGrafa();
+    }
+
     let naziv = document.getElementById("nazivNivoa").value.trim();
     graphIslandIds = [];
     if (!naziv) {
@@ -425,7 +449,7 @@ document.addEventListener("keydown", function(e) {
         }
     }
 });
-document.getElementById("nazivNivoa").addEventListener("change", osveziBrojOstrvaGrafa);
+document.getElementById("nazivNivoa").addEventListener("change", () => osveziBrojOstrvaGrafa(true));
 async function izvrsiUndo() {
     await izvrsiIstorijskiKorak("undo");
 }
