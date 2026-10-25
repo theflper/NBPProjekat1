@@ -175,7 +175,6 @@ C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\rjsmrazor.dswa.cache.json
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\rjsmcshtml.dswa.cache.json
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\scopedcss\bundle\TerenSimulatorApi.styles.css
-C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\lh2lpdgnsm-{0}-54sprou87j-54sprou87j.gz
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\staticwebassets.build.json
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\staticwebassets.build.json.cache
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\staticwebassets.development.json
@@ -187,4 +186,7 @@ C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\TerenSimulatorApi.pdb
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\TerenSimulatorApi.genruntimeconfig.cache
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\ref\TerenSimulatorApi.dll
-C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\fqvom8lbxn-{0}-c613hxbz7z-c613hxbz7z.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\awu4fv6qk6-{0}-bkgmvader5-bkgmvader5.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\1uymk4vj56-{0}-yvbddhpgj2-yvbddhpgj2.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\lh2lpdgnsm-{0}-gtrd6p5md6-gtrd6p5md6.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\fqvom8lbxn-{0}-mlokvptgb2-mlokvptgb2.gz

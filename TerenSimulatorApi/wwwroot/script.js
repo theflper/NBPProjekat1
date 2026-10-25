@@ -82,6 +82,7 @@ function iscrtajTeren() {
         for (let dy = 0; dy < deoUPrevlačenju.visina; dy++) {
             for (let dx = 0; dx < deoUPrevlačenju.sirina; dx++) {
                 const state = deoUPrevlačenju.gridBitMemorija[dy * deoUPrevlačenju.sirina + dx];
+                if (state === 3) continue;
                 ctx.fillStyle = bojeStanjaDela[state];
                 ctx.fillRect((x + dx) * celijaW, (y + dy) * celijaH, celijaW, celijaH);
             }
@@ -483,7 +484,10 @@ async function primeniPrevuceniDeo(e) {
     try {
         for (let dy = 0; dy < deo.visina; dy++) {
             for (let dx = 0; dx < deo.sirina; dx++) {
-                postaviStanje(x + dx, y + dy, deo.gridBitMemorija[dy * deo.sirina + dx]);
+                const state = deo.gridBitMemorija[dy * deo.sirina + dx];
+                if (state !== 3) {
+                    postaviStanje(x + dx, y + dy, state);
+                }
             }
         }
         iscrtajTeren();
