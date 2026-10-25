@@ -7,15 +7,21 @@ let obradaUtoku = Promise.resolve();
 let istorijaAkcijaUToku = false;
 let nivoiCache = null;
 let izabraniNivo = null;
+let pretragaNivoaZahtev = 0;
+let tajmerPretrageNivoa = null;
 let graphIslandIds = [];
+let deoUPrevlačenju = null;
+let pozicijaPregledaDela = null;
+let pretragaDelovaZahtev = 0;
+let tajmerPretrageDelova = null;
 const sessionId = sessionStorage.getItem("terenSessionId") || crypto.randomUUID();
 sessionStorage.setItem("terenSessionId", sessionId);
 let istorijaId = `${sessionId}:grid:${crypto.randomUUID()}`;
 
 // Inicijalizacija grida
 async function inicijalizujGrid() {
-    M = Math.max(4, Math.min(25, Number(document.getElementById("inputM").value) || 8));
-    N = Math.max(4, Math.min(25, Number(document.getElementById("inputN").value) || 8));
+    M = Math.max(7, Math.min(25, Number(document.getElementById("inputM").value) || 8));
+    N = Math.max(7, Math.min(25, Number(document.getElementById("inputN").value) || 8));
     document.getElementById("inputM").value = M;
     document.getElementById("inputN").value = N;
     let ukupnoCelija = M * N;
@@ -26,6 +32,7 @@ async function inicijalizujGrid() {
     await ocistiIstoriju();
     await osveziOstrva();
     await osveziBrojOstrvaGrafa(true);
+    await osveziSkorasnjeDelove();
 }
 
 function vratiStanje(x, y) {
@@ -68,6 +75,24 @@ function iscrtajTeren() {
         }
     }
 
+    if (deoUPrevlačenju && pozicijaPregledaDela) {
+        const { x, y } = pozicijaPregledaDela;
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        for (let dy = 0; dy < deoUPrevlačenju.visina; dy++) {
+            for (let dx = 0; dx < deoUPrevlačenju.sirina; dx++) {
+                const state = deoUPrevlačenju.gridBitMemorija[dy * deoUPrevlačenju.sirina + dx];
+                ctx.fillStyle = bojeStanjaDela[state];
+                ctx.fillRect((x + dx) * celijaW, (y + dy) * celijaH, celijaW, celijaH);
+            }
+        }
+        ctx.restore();
+        ctx.strokeStyle = "#ff9800";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x * celijaW, y * celijaH, deoUPrevlačenju.sirina * celijaW, deoUPrevlačenju.visina * celijaH);
+        ctx.lineWidth = 1;
+    }
+
     // Crtanje rednih brojeva ostrva u centru
     ostrva.forEach(o => {
         let cx = (o.minX + o.maxX + 1) * celijaW / 2;
@@ -105,6 +130,18 @@ function obradiKlik(e) {
 }
 
 canvas.addEventListener("mousedown", obradiKlik);
+canvas.addEventListener("dragover", e => {
+    e.preventDefault();
+    if (!deoUPrevlačenju) return;
+    pozicijaPregledaDela = pozicijaDelaNaGridu(e, deoUPrevlačenju);
+    iscrtajTeren();
+});
+canvas.addEventListener("dragleave", e => {
+    if (e.relatedTarget && canvas.contains(e.relatedTarget)) return;
+    pozicijaPregledaDela = null;
+    iscrtajTeren();
+});
+canvas.addEventListener("drop", primeniPrevuceniDeo);
 canvas.addEventListener("contextmenu", e => {
     e.preventDefault();
 });
@@ -177,11 +214,7 @@ async function snimiNivoAs() {
 }
 
 function zapamtiNazivNivoa(naziv) {
-    if (nivoiCache === null) return;
-    if (!nivoiCache.some(postojeci => postojeci.toLocaleLowerCase() === naziv.toLocaleLowerCase())) {
-        nivoiCache.push(naziv);
-        nivoiCache.sort((a, b) => a.localeCompare(b, "sr"));
-    }
+    nivoiCache = null;
 }
 
 function prikaziNivoe(filter = "") {
@@ -240,6 +273,23 @@ async function otvoriDijalogNivoa() {
     document.getElementById("levelSearch").focus();
 }
 
+async function pretraziNivoe(pretraga) {
+    const zahtev = ++pretragaNivoaZahtev;
+    try {
+        const query = pretraga ? `?pretraga=${encodeURIComponent(pretraga)}` : "";
+        const res = await fetch(`/api/teren/nivoi${query}`);
+        if (!res.ok) throw new Error(`Učitavanje nivoa nije uspelo: ${res.status}`);
+        const rezultati = await res.json();
+        if (zahtev !== pretragaNivoaZahtev) return;
+        nivoiCache = rezultati;
+        prikaziNivoe(pretraga);
+    } catch (err) {
+        if (zahtev !== pretragaNivoaZahtev) return;
+        document.getElementById("levelListMessage").textContent = "Pretraga nivoa trenutno nije dostupna.";
+        console.error("Greška pri pretrazi nivoa:", err);
+    }
+}
+
 async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.trim()) {
     let res = await fetch(`/api/teren/ucitaj/${encodeURIComponent(naziv)}`);
     if (!res.ok) {
@@ -248,13 +298,23 @@ async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.tr
     }
 
     let data = await res.json();
-    M = data.sirina; N = data.visina;
-    bitMemorija = data.gridBitMemorija;
+    const sirina = Math.max(7, data.sirina);
+    const visina = Math.max(7, data.visina);
+    bitMemorija = new Array(sirina * visina).fill(0);
+    for (let y = 0; y < data.visina; y++) {
+        for (let x = 0; x < data.sirina; x++) {
+            bitMemorija[y * sirina + x] = data.gridBitMemorija[y * data.sirina + x];
+        }
+    }
+    M = sirina; N = visina;
     ostrva = data.ostrva;
     document.getElementById("nazivNivoa").value = naziv;
     await osveziBrojOstrvaGrafa(true);
     istorijaId = `${sessionId}:nivo:${naziv}`;
     await ocistiIstoriju();
+    if (sirina !== data.sirina || visina !== data.visina) {
+        await osveziOstrva();
+    }
     
     document.getElementById("inputM").value = M;
     document.getElementById("inputN").value = N;
@@ -262,13 +322,183 @@ async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.tr
     return true;
 }
 
-document.getElementById("levelSearch").addEventListener("input", e => prikaziNivoe(e.target.value));
+document.getElementById("levelSearch").addEventListener("input", e => {
+    clearTimeout(tajmerPretrageNivoa);
+    const pretraga = e.target.value.trim();
+    tajmerPretrageNivoa = setTimeout(() => pretraziNivoe(pretraga), 250);
+});
 document.getElementById("openSelectedLevel").addEventListener("click", async () => {
     if (!izabraniNivo) return;
     if (await ucitajNivo(izabraniNivo)) {
         document.getElementById("openLevelDialog").close();
     }
 });
+
+const bojeStanjaDela = ["#2e8b57", "#808080", "#87ceeb", "#f2cf5b"];
+
+function nacrtajPregledDela(canvasElement, deo, velicinaCelije = 20) {
+    canvasElement.width = deo.sirina * velicinaCelije;
+    canvasElement.height = deo.visina * velicinaCelije;
+    canvasElement.style.width = `${deo.sirina * velicinaCelije}px`;
+    canvasElement.style.height = `${deo.visina * velicinaCelije}px`;
+    const pregled = canvasElement.getContext("2d");
+    for (let y = 0; y < deo.visina; y++) {
+        for (let x = 0; x < deo.sirina; x++) {
+            pregled.fillStyle = bojeStanjaDela[deo.gridBitMemorija[y * deo.sirina + x]];
+            pregled.fillRect(x * velicinaCelije, y * velicinaCelije, velicinaCelije, velicinaCelije);
+            pregled.strokeStyle = "#ccc";
+            pregled.strokeRect(x * velicinaCelije, y * velicinaCelije, velicinaCelije, velicinaCelije);
+            if (deo.gridBitMemorija[y * deo.sirina + x] === 1) {
+                pregled.beginPath();
+                pregled.moveTo(x * velicinaCelije, y * velicinaCelije);
+                pregled.lineTo((x + 1) * velicinaCelije, (y + 1) * velicinaCelije);
+                pregled.moveTo((x + 1) * velicinaCelije, y * velicinaCelije);
+                pregled.lineTo(x * velicinaCelije, (y + 1) * velicinaCelije);
+                pregled.strokeStyle = "#000";
+                pregled.stroke();
+            }
+        }
+    }
+}
+
+function podesiPovlacenje(element, deo) {
+    element.draggable = true;
+    element.addEventListener("dragstart", e => {
+        deoUPrevlačenju = deo;
+        e.dataTransfer.setData("application/x-teren-deo", JSON.stringify(deo));
+        e.dataTransfer.effectAllowed = "copy";
+    });
+    element.addEventListener("dragend", () => {
+        deoUPrevlačenju = null;
+        pozicijaPregledaDela = null;
+        iscrtajTeren();
+    });
+}
+
+async function pretraziDelove(pretraga = "") {
+    const zahtev = ++pretragaDelovaZahtev;
+    const poruka = document.getElementById("partSearchMessage");
+    const lista = document.getElementById("partSearchResults");
+    if (!pretraga) {
+        lista.replaceChildren();
+        poruka.textContent = "Unesi naziv da pretražiš sačuvane delove.";
+        return;
+    }
+
+    poruka.textContent = "Pretraga delova...";
+    try {
+        const res = await fetch(`/api/teren/delovi?pretraga=${encodeURIComponent(pretraga)}`);
+        if (!res.ok) throw new Error(`Pretraga delova nije uspela: ${res.status}`);
+        const delovi = await res.json();
+        if (zahtev !== pretragaDelovaZahtev) return;
+        lista.replaceChildren();
+        poruka.textContent = delovi.length
+            ? `Pronađeno delova: ${delovi.length}. Prevuci deo na grid.`
+            : "Nema pronađenih delova.";
+        const velicinaCelije = Math.max(12, canvas.getBoundingClientRect().width / M);
+        for (const deo of delovi) {
+            const kartica = document.createElement("button");
+            kartica.type = "button";
+            kartica.className = "part-search-result";
+            kartica.title = `Prevuci ${deo.naziv} na grid`;
+            const pregled = document.createElement("canvas");
+            nacrtajPregledDela(pregled, deo, velicinaCelije);
+            const naziv = document.createElement("span");
+            naziv.textContent = `${deo.naziv} (${deo.sirina}×${deo.visina})`;
+            kartica.append(pregled, naziv);
+            podesiPovlacenje(kartica, deo);
+            lista.append(kartica);
+        }
+    } catch (err) {
+        if (zahtev !== pretragaDelovaZahtev) return;
+        poruka.textContent = "Pretraga delova trenutno nije dostupna.";
+        console.error("Greška pri pretrazi delova:", err);
+    }
+}
+
+async function osveziSkorasnjeDelove() {
+    const lista = document.getElementById("recentPartsList");
+    if (!lista) return;
+    const poruka = document.getElementById("recentPartsMessage");
+    try {
+        const res = await fetch("/api/teren/delovi/skorasnji");
+        if (!res.ok) throw new Error(`Učitavanje delova nije uspelo: ${res.status}`);
+        const delovi = await res.json();
+        lista.replaceChildren();
+        if (delovi.length === 0) {
+            poruka.textContent = "Delovi koje postaviš biće prikazani ovde.";
+            return;
+        }
+        poruka.textContent = "";
+        for (const deo of delovi) {
+            const kartica = document.createElement("button");
+            kartica.type = "button";
+            kartica.className = "recent-part";
+            kartica.title = `${deo.naziv} (${deo.sirina}×${deo.visina}) — prevuci na grid`;
+            const pregled = document.createElement("canvas");
+            const velicinaCelije = 10;
+            nacrtajPregledDela(pregled, deo, velicinaCelije);
+            const naziv = document.createElement("span");
+            naziv.textContent = `${deo.naziv} (${deo.sirina}×${deo.visina})`;
+            kartica.append(pregled, naziv);
+            podesiPovlacenje(kartica, deo);
+            lista.append(kartica);
+        }
+    } catch (err) {
+        poruka.textContent = "Nedavni delovi trenutno nisu dostupni.";
+        console.error("Greška pri učitavanju nedavnih delova:", err);
+    }
+}
+
+function pozicijaDelaNaGridu(e, deo) {
+    const rect = canvas.getBoundingClientRect();
+    const celijaW = canvas.width / M;
+    const celijaH = canvas.height / N;
+    const canvasX = (e.clientX - rect.left) * canvas.width / rect.width;
+    const canvasY = (e.clientY - rect.top) * canvas.height / rect.height;
+    const centarX = Math.floor(canvasX / celijaW + 0.5);
+    const centarY = Math.floor(canvasY / celijaH + 0.5);
+    return {
+        x: Math.max(0, Math.min(M - deo.sirina, centarX - Math.floor(deo.sirina / 2))),
+        y: Math.max(0, Math.min(N - deo.visina, centarY - Math.floor(deo.visina / 2)))
+    };
+}
+
+async function primeniPrevuceniDeo(e) {
+    e.preventDefault();
+    if (istorijaAkcijaUToku) return;
+    let deo;
+    try {
+        deo = JSON.parse(e.dataTransfer.getData("application/x-teren-deo")) || deoUPrevlačenju;
+    } catch {
+        deo = deoUPrevlačenju;
+    }
+    if (!deo) return;
+    const { x, y } = pozicijaDelaNaGridu(e, deo);
+    const poruka = document.getElementById("partSearchMessage");
+    pozicijaPregledaDela = null;
+
+    istorijaAkcijaUToku = true;
+    const prethodnoGrid = [...bitMemorija];
+    try {
+        for (let dy = 0; dy < deo.visina; dy++) {
+            for (let dx = 0; dx < deo.sirina; dx++) {
+                postaviStanje(x + dx, y + dy, deo.gridBitMemorija[dy * deo.sirina + dx]);
+            }
+        }
+        iscrtajTeren();
+        await osveziOstrva(prethodnoGrid);
+        const res = await fetch(`/api/teren/delovi/${encodeURIComponent(deo.naziv)}/koriscen`, { method: "POST" });
+        if (!res.ok) throw new Error(`Ažuriranje nedavnih delova nije uspelo: ${res.status}`);
+        await osveziSkorasnjeDelove();
+        poruka.textContent = `Deo „${deo.naziv}“ je postavljen na grid (ćelija ${x + 1}, ${y + 1}).`;
+    } catch (err) {
+        console.error("Greška pri postavljanju dela:", err);
+        poruka.textContent = "Postavljanje dela nije uspelo.";
+    } finally {
+        istorijaAkcijaUToku = false;
+    }
+}
 
 function resetujFormuAnalizeGrafa() {
     const cycleLength = document.getElementById("cycleLength");
@@ -450,6 +680,15 @@ document.addEventListener("keydown", function(e) {
     }
 });
 document.getElementById("nazivNivoa").addEventListener("change", () => osveziBrojOstrvaGrafa(true));
+document.getElementById("partSearch").addEventListener("input", e => {
+    clearTimeout(tajmerPretrageDelova);
+    const pretraga = e.target.value.trim();
+    if (!pretraga) {
+        pretraziDelove();
+        return;
+    }
+    tajmerPretrageDelova = setTimeout(() => pretraziDelove(pretraga), 250);
+});
 async function izvrsiUndo() {
     await izvrsiIstorijskiKorak("undo");
 }

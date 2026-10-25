@@ -71,8 +71,9 @@ namespace TerenSimulatorApi.Controllers
                 Veze = veze
             };
 
-            await _redisService.SnimiNivoAsync(naziv, podaci);
-            await _neo4jService.SnimiGrafZaNivoAsync(naziv, teren.Ostrva, veze);
+            await Task.WhenAll(
+                _redisService.SnimiNivoAsync(naziv, podaci),
+                _neo4jService.SnimiGrafZaNivoAsync(naziv, teren.Ostrva, veze));
 
             return Ok(new { poruka = $"Nivo '{naziv}' uspešno sačuvan u Redis i Neo4j!", data = podaci });
         }
@@ -124,9 +125,55 @@ namespace TerenSimulatorApi.Controllers
         }
 
         [HttpGet("nivoi")]
-        public async Task<IActionResult> UcitajNaziveNivoa()
+        public async Task<IActionResult> UcitajNaziveNivoa([FromQuery] string pretraga = "")
         {
-            return Ok(await _redisService.UcitajNaziveNivoaAsync());
+            return Ok(await _redisService.UcitajNaziveNivoaAsync(pretraga));
+        }
+
+        [HttpGet("delovi")]
+        public async Task<IActionResult> PretraziDelove([FromQuery] string pretraga = "")
+        {
+            return Ok(await _redisService.PretraziDeloveAsync(pretraga));
+        }
+
+        [HttpGet("delovi/skorasnji")]
+        public async Task<IActionResult> UcitajSkorasnjeDelove()
+        {
+            return Ok(await _redisService.UcitajSkorasnjeDeloveAsync());
+        }
+
+        [HttpPost("delovi")]
+        public async Task<IActionResult> SacuvajDeo([FromBody] DeoTerenaDto deo)
+        {
+            if (deo.Naziv is null)
+            {
+                return BadRequest(new { poruka = "Unesite naziv dela." });
+            }
+            deo.Naziv = deo.Naziv.Trim();
+            if (deo.Naziv.Length is < 1 or > 60)
+            {
+                return BadRequest(new { poruka = "Naziv dela mora imati između 1 i 60 znakova." });
+            }
+            if (deo.Sirina is < 4 or > 6 || deo.Visina is < 4 or > 6 ||
+                deo.GridBitMemorija is null ||
+                deo.GridBitMemorija.Length != deo.Sirina * deo.Visina ||
+                deo.GridBitMemorija.Any(stanje => stanje is < 0 or > 3))
+            {
+                return BadRequest(new { poruka = "Deo mora biti grid veličine 4×4 do 6×6 sa ispravnim stanjima ćelija." });
+            }
+
+            await _redisService.SacuvajDeoAsync(deo);
+            return Ok(new { poruka = $"Deo '{deo.Naziv}' je sačuvan.", deo });
+        }
+
+        [HttpPost("delovi/{naziv}/koriscen")]
+        public async Task<IActionResult> ZabeleziKoriscenjeDela(string naziv)
+        {
+            if (!await _redisService.ZabeleziKoriscenjeDelaAsync(naziv))
+            {
+                return NotFound(new { poruka = $"Deo '{naziv}' nije pronađen." });
+            }
+            return NoContent();
         }
 
         [HttpGet("analiza/{naziv}")]

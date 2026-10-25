@@ -22,17 +22,22 @@ namespace TerenSimulatorApi.Services
             {
                 await tx.RunAsync("MATCH (o:Ostrvo {nivo: $naziv}) DETACH DELETE o", new { naziv = nazivNivoa });
 
-                foreach (var o in ostrva)
+                if (ostrva.Count > 0)
                 {
-                    await tx.RunAsync("CREATE (o:Ostrvo {nivo: $nivo, id: $id})", new { nivo = nazivNivoa, id = o.Id });
+                    await tx.RunAsync(
+                        "UNWIND $idJevi AS id CREATE (:Ostrvo {nivo: $nivo, id: id})",
+                        new { nivo = nazivNivoa, idJevi = ostrva.Select(o => o.Id).ToArray() });
                 }
-                foreach (var v in veze)
+
+                if (veze.Count > 0)
                 {
-                    string q = @"
-                        MATCH (o1:Ostrvo {nivo: $nivo, id: $id1})
-                        MATCH (o2:Ostrvo {nivo: $nivo, id: $id2})
-                        CREATE (o1)-[:POVEZAN_MOSTOM]->(o2)";
-                    await tx.RunAsync(q, new { nivo = nazivNivoa, id1 = v.Ostrvo1Id, id2 = v.Ostrvo2Id });
+                    var vezeZaUpis = veze.Select(v => new { v.Ostrvo1Id, v.Ostrvo2Id }).ToArray();
+                    await tx.RunAsync(
+                        @"UNWIND $veze AS veza
+                          MATCH (o1:Ostrvo {nivo: $nivo, id: veza.Ostrvo1Id})
+                          MATCH (o2:Ostrvo {nivo: $nivo, id: veza.Ostrvo2Id})
+                          CREATE (o1)-[:POVEZAN_MOSTOM]->(o2)",
+                        new { nivo = nazivNivoa, veze = vezeZaUpis });
                 }
             });
         }

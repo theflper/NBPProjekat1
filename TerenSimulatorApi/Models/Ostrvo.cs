@@ -17,7 +17,9 @@ namespace TerenSimulatorApi.Models
     // DTO klasa za prihvatanje podataka sa frontenda (gde JS šalje brojeve)
     public class GridRequestDto
     {
+        [System.ComponentModel.DataAnnotations.Range(7, 25)]
         public int Sirina { get; set; }
+        [System.ComponentModel.DataAnnotations.Range(7, 25)]
         public int Visina { get; set; }
         public int[] GridBitMemorija { get; set; } = Array.Empty<int>(); // Niz svih ćelija sa frontenda (npr. 625 komada)
         public int[]? PrethodnoGridBitMemorija { get; set; }
@@ -40,6 +42,14 @@ namespace TerenSimulatorApi.Models
             }
             return bajtovi;
         }
+    }
+
+    public class DeoTerenaDto
+    {
+        public string Naziv { get; set; } = string.Empty;
+        public int Sirina { get; set; }
+        public int Visina { get; set; }
+        public int[] GridBitMemorija { get; set; } = Array.Empty<int>();
     }
 
     public class PodaciGrida

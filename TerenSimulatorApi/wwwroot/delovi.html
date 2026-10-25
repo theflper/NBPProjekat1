@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Biblioteka delova terena</title>
+    <style>
+        body { max-width: 1000px; margin: 0 auto; padding: 20px; font-family: "Segoe UI", Tahoma, sans-serif; background: #f4f4f9; color: #222; }
+        main { display: grid; grid-template-columns: minmax(280px, 600px); gap: 24px; align-items: start; }
+        section { padding: 16px; background: white; border: 1px solid #ccc; border-radius: 6px; }
+        h1, h2 { margin-top: 0; }
+        label { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+        input, select, button { padding: 9px; font: inherit; }
+        .dimensions { display: flex; gap: 10px; }
+        .dimensions label { flex: 1; }
+        #partCanvas { display: block; width: min(100%, 360px); height: auto; border: 1px solid #777; background: white; cursor: crosshair; touch-action: none; }
+        .legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 0; list-style: none; }
+        .legend span { display: inline-block; width: 14px; height: 14px; border: 1px solid #888; vertical-align: middle; }
+        button { border: 0; border-radius: 4px; background: #007bff; color: white; font-weight: bold; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        .back-link { display: inline-block; margin-bottom: 16px; }
+        .message { min-height: 1.3em; color: #555; }
+        @media (max-width: 680px) { main { grid-template-columns: 1fr; } body { padding: 12px; } }
+    </style>
+</head>
+<body>
+    <a class="back-link" href="index.html">← Nazad na teren</a>
+    <h1>Biblioteka delova terena</h1>
+    <main>
+        <section aria-labelledby="addPartTitle">
+            <h2 id="addPartTitle">Dodaj deo</h2>
+            <label for="partName">Naziv dela</label>
+            <input id="partName" type="text" maxlength="60" required>
+            <div class="dimensions">
+                <label for="partWidth">Širina
+                    <select id="partWidth"><option>4</option><option>5</option><option selected>6</option></select>
+                </label>
+                <label for="partHeight">Visina
+                    <select id="partHeight"><option>4</option><option>5</option><option selected>6</option></select>
+                </label>
+            </div>
+            <p>Klikći na ćelije da promeniš tip terena.</p>
+            <canvas id="partCanvas" width="360" height="360" tabindex="0" role="img" aria-label="Grid dela; klik na ćeliju menja tip terena"></canvas>
+            <ul class="legend">
+                <li><span style="background:#2e8b57"></span> Kopno</li>
+                <li><span style="background:#808080"></span> Most</li>
+                <li><span style="background:#87ceeb"></span> Voda</li>
+                <li><span style="background:#f2cf5b"></span> Neodređeno</li>
+            </ul>
+            <button id="savePart" type="button">Sačuvaj deo</button>
+            <p id="saveMessage" class="message" aria-live="polite"></p>
+        </section>
+    </main>
+    <script src="delovi.js"></script>
+</body>
+</html>
