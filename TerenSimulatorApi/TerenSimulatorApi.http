@@ -1,5 +1,7 @@
 @TerenSimulatorApi_HostAddress = http://localhost:5013
 @level = default_nivo
+@backupId = replace_with_backup_id
+@restoredName = default_nivo_restored
 
 ### Island IDs in the saved graph
 GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/ostrva
@@ -20,3 +22,25 @@ Accept: application/json
 ### Islands with the largest degree
 GET {{TerenSimulatorApi_HostAddress}}/api/teren/analiza/{{level}}/najveci-stepen
 Accept: application/json
+
+### List archived level backups
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/backup
+Accept: application/json
+
+### Preview one backup, including its grid data
+GET {{TerenSimulatorApi_HostAddress}}/api/teren/backup/{{backupId}}
+Accept: application/json
+
+### Save a backup as a new named level copy
+POST {{TerenSimulatorApi_HostAddress}}/api/teren/backup/{{backupId}}/kopija
+Content-Type: application/json
+
+{
+  "naziv": "{{restoredName}}"
+}
+
+### Discard a backup
+DELETE {{TerenSimulatorApi_HostAddress}}/api/teren/backup/{{backupId}}
+
+### Delete a saved level (the API keeps a backup)
+DELETE {{TerenSimulatorApi_HostAddress}}/api/teren/nivoi/{{level}}

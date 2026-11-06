@@ -108,4 +108,17 @@ namespace TerenSimulatorApi.Models
             GridBitMemorija = new int[sirina * visina];
         }
     }
+
+    /// <summary>Describes a saved level backup.</summary>
+    public sealed record NivoBackupResponse(string Id, string Naziv, DateTimeOffset Sacuvan);
+
+    /// <summary>Contains the saved grid data for a level backup.</summary>
+    public sealed record NivoBackupDetaljiResponse(
+        string Id,
+        string Naziv,
+        DateTimeOffset Sacuvan,
+        PodaciGrida Podaci);
+
+    /// <summary>Provides the name to use when saving a backup as a level copy.</summary>
+    public sealed record SacuvajKopijuBackupaRequest(string Naziv);
 }

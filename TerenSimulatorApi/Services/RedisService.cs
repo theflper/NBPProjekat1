@@ -9,10 +9,20 @@ namespace TerenSimulatorApi.Services
     {
         private readonly ConnectionMultiplexer _redis;
         private const string LevelIndexKey = "nivoi:index";
+        private const string LevelBackupIndexKey = "nivoi:backup:index";
+        private static readonly TimeSpan LevelBackupLifetime = TimeSpan.FromMinutes(1);
         private const string PartIndexKey = "delovi:index";
         private const string RecentPartsKey = "delovi:skorasnji";
         private readonly SemaphoreSlim _levelIndexLock = new(1, 1);
         private bool _levelIndexInitialized;
+
+        private sealed class LevelBackupStorage
+        {
+            public string Id { get; set; } = string.Empty;
+            public string Naziv { get; set; } = string.Empty;
+            public DateTimeOffset Sacuvan { get; set; }
+            public string PodaciJson { get; set; } = string.Empty;
+        }
 
         public RedisService(IConfiguration config)
         {
@@ -86,19 +96,27 @@ namespace TerenSimulatorApi.Services
             }
         }
 
-        public async Task SnimiNivoAsync(string naziv, PodaciGrida data)
+        public async Task<string?> SnimiNivoAsync(string naziv, PodaciGrida data)
         {
             var db = GetDb();
+            RedisValue previousJson = await db.StringGetAsync(LevelKey(naziv));
+            string? backupId = null;
+            if (!previousJson.IsNullOrEmpty)
+            {
+                backupId = await ArhivirajNivoAsync(db, naziv, previousJson.ToString());
+            }
+
             var storageModel = RedisGridStorage.FromPodaciGrida(data);
             string json = JsonSerializer.Serialize(storageModel);
-            await db.StringSetAsync($"nivo:{naziv}", json);
+            await db.StringSetAsync(LevelKey(naziv), json);
             await db.SortedSetAddAsync(LevelIndexKey, naziv, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            return backupId;
         }
 
         public async Task<PodaciGrida?> UcitajNivoAsync(string naziv)
         {
             var db = GetDb();
-            string? json = await db.StringGetAsync($"nivo:{naziv}");
+            string? json = await db.StringGetAsync(LevelKey(naziv));
             if (string.IsNullOrEmpty(json)) return null;
 
             try
@@ -128,6 +146,105 @@ namespace TerenSimulatorApi.Services
                     naziv.Contains(trimmedSearch, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
+
+        public async Task<List<NivoBackupResponse>> UcitajNivoBackupoveAsync()
+        {
+            var db = GetDb();
+            long cutoff = DateTimeOffset.UtcNow.Subtract(LevelBackupLifetime).ToUnixTimeMilliseconds();
+            RedisValue[] expiredIds = await db.SortedSetRangeByScoreAsync(
+                LevelBackupIndexKey, double.NegativeInfinity, cutoff);
+            if (expiredIds.Length > 0)
+            {
+                await Task.WhenAll(expiredIds.Select(id => db.KeyDeleteAsync(BackupKey(id.ToString()))));
+                await db.SortedSetRemoveAsync(LevelBackupIndexKey, expiredIds);
+            }
+
+            RedisValue[] ids = await db.SortedSetRangeByRankAsync(
+                LevelBackupIndexKey, 0, -1, Order.Descending);
+            var results = await Task.WhenAll(ids.Select(async id =>
+            {
+                string? json = await db.StringGetAsync(BackupKey(id.ToString()));
+                if (string.IsNullOrEmpty(json))
+                {
+                    await db.SortedSetRemoveAsync(LevelBackupIndexKey, id);
+                    return null;
+                }
+
+                var backup = JsonSerializer.Deserialize<LevelBackupStorage>(json);
+                return backup is null
+                    ? throw new InvalidOperationException($"Redis rezervna kopija '{id}' nije ispravna.")
+                    : new NivoBackupResponse(backup.Id, backup.Naziv, backup.Sacuvan);
+            }));
+            return results.Where(result => result is not null).Select(result => result!).ToList();
+        }
+
+        public async Task<NivoBackupDetaljiResponse?> UcitajNivoBackupAsync(string id)
+        {
+            var db = GetDb();
+            string? json = await db.StringGetAsync(BackupKey(id));
+            if (string.IsNullOrEmpty(json)) return null;
+
+            var backup = JsonSerializer.Deserialize<LevelBackupStorage>(json)
+                ?? throw new InvalidOperationException($"Redis rezervna kopija '{id}' nije ispravna.");
+            var storageModel = JsonSerializer.Deserialize<RedisGridStorage>(backup.PodaciJson)
+                ?? throw new InvalidOperationException($"Podaci rezervne kopije '{id}' nisu ispravni.");
+            return new NivoBackupDetaljiResponse(
+                backup.Id, backup.Naziv, backup.Sacuvan, storageModel.ToPodaciGrida());
+        }
+
+        public async Task<NivoBackupDetaljiResponse?> SacuvajKopijuBackupaAsync(string id, string naziv)
+        {
+            var backup = await UcitajNivoBackupAsync(id);
+            if (backup is null) return null;
+
+            await SnimiNivoAsync(naziv, backup.Podaci);
+            return backup with { Naziv = naziv };
+        }
+
+        public async Task<bool> OdbaciNivoBackupAsync(string id)
+        {
+            var db = GetDb();
+            bool obrisan = await db.KeyDeleteAsync(BackupKey(id));
+            await db.SortedSetRemoveAsync(LevelBackupIndexKey, id);
+            return obrisan;
+        }
+
+        public async Task<bool> ObrisiNivoAsync(string naziv)
+        {
+            var db = GetDb();
+            RedisValue json = await db.StringGetAsync(LevelKey(naziv));
+            if (json.IsNullOrEmpty) return false;
+
+            await ArhivirajNivoAsync(db, naziv, json.ToString());
+            await db.KeyDeleteAsync(LevelKey(naziv));
+            await db.SortedSetRemoveAsync(LevelIndexKey, naziv);
+            return true;
+        }
+
+        private static async Task<string> ArhivirajNivoAsync(
+            IDatabase db,
+            string naziv,
+            string podaciJson)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            long timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var backup = new LevelBackupStorage
+            {
+                Id = id,
+                Naziv = naziv,
+                Sacuvan = DateTimeOffset.FromUnixTimeMilliseconds(timestamp),
+                PodaciJson = podaciJson
+            };
+            await db.StringSetAsync(
+                BackupKey(id),
+                JsonSerializer.Serialize(backup),
+                LevelBackupLifetime);
+            await db.SortedSetAddAsync(LevelBackupIndexKey, id, timestamp);
+            return id;
+        }
+
+        private static RedisKey LevelKey(string naziv) => $"nivo:{naziv}";
+        private static RedisKey BackupKey(string id) => $"nivoi:backup:{id}";
 
         private async Task EnsureLevelIndexAsync(IDatabase db)
         {

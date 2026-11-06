@@ -26,6 +26,25 @@
         .level-option:hover, .level-option[aria-selected="true"] { background: #e4efff; color: #111; }
         #levelListMessage { margin: 0; padding: 12px; color: #555; }
         .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+        .dialog-actions #deleteSelectedLevel { margin-right: auto; background: #b02a37; }
+        .dialog-actions #deleteSelectedLevel:hover { background: #842029; }
+        #levelBackups { display: flex; flex-direction: column; gap: 8px; }
+        .backup-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border: 1px solid #bbb; border-radius: 4px; background: white; }
+        .backup-name { box-sizing: border-box; flex: 1; min-width: 0; }
+        .backup-preview { position: relative; flex: none; }
+        .backup-preview-button { min-width: 36px; padding: 6px; background: #6c757d; }
+        .backup-preview-popup { display: none; position: absolute; z-index: 5; top: 0; right: 42px; width: max-content; max-width: 240px; padding: 8px; border: 1px solid #555; border-radius: 4px; background: white; box-shadow: 0 2px 8px #0004; }
+        .backup-preview:hover .backup-preview-popup, .backup-preview:focus-within .backup-preview-popup { display: block; }
+        .backup-preview-popup p { margin: 0 0 6px; font-size: 12px; }
+        .backup-preview-popup canvas { max-width: 220px; max-height: 220px; }
+        .backup-save-copy { flex: none; padding: 7px; background: #198754; }
+        .backup-discard { flex: none; padding: 7px; background: #b02a37; }
+        .backup-discard:hover { background: #842029; }
+        .backup-source { flex-basis: 100%; color: #555; font-size: 12px; }
+        .backup-status { flex-basis: 100%; margin: 0; color: #555; font-size: 12px; }
+        .backup-name-status { color: #a15c00; }
+        .backup-name-status:empty { display: none; }
+        #backupMessage { margin: 0; color: #555; font-size: 13px; }
         .analysis-tools { border-left: 1px solid #bbb; margin: 0; padding-left: 16px; }
         .analysis-tools h3 { margin: 4px 0; font-size: 18px; }
         .analysis-tools h4 { margin: 12px 0 4px; font-size: 15px; }
@@ -85,6 +104,12 @@
         </div>
         
         <button onclick="otvoriDijalogNivoa()" class="secondary" title="Ctrl+O">Open (Učitaj)</button>
+
+        <section aria-labelledby="backupTitle">
+            <h3 id="backupTitle">Rezervne kopije nivoa</h3>
+            <div id="levelBackups"></div>
+            <p id="backupMessage" aria-live="polite">Učitavanje rezervnih kopija...</p>
+        </section>
         
         <div class="row">
             <button onclick="izvrsiUndo()" class="secondary" title="Ctrl+Z">Undo</button>
@@ -141,12 +166,13 @@
             <div id="levelList" role="listbox" aria-label="Sačuvani nivoi"></div>
             <p id="levelListMessage" aria-live="polite"></p>
             <div class="dialog-actions">
+                <button type="button" id="deleteSelectedLevel" disabled>Obriši</button>
                 <button type="button" class="secondary" onclick="document.getElementById('openLevelDialog').close()">Otkaži</button>
                 <button type="button" id="openSelectedLevel" disabled>Otvori</button>
             </div>
         </div>
     </dialog>
 
-    <script src="script.js?v=2"></script>
+    <script src="script.js?v=6"></script>
 </body>
 </html>

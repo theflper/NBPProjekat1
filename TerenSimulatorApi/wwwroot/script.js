@@ -14,6 +14,7 @@ let deoUPrevlačenju = null;
 let pozicijaPregledaDela = null;
 let pretragaDelovaZahtev = 0;
 let tajmerPretrageDelova = null;
+let osvezavanjeBackupaUtoku = false;
 const sessionId = sessionStorage.getItem("terenSessionId") || crypto.randomUUID();
 sessionStorage.setItem("terenSessionId", sessionId);
 let istorijaId = `${sessionId}:grid:${crypto.randomUUID()}`;
@@ -203,6 +204,7 @@ async function snimiNivo() {
     await osveziBrojOstrvaGrafa();
     
     iscrtajTeren();
+    await osveziNivoBackupove();
     alert(data.poruka || "Nivo je uspešno sačuvan u Redis i Neo4j!");
 }
 
@@ -244,6 +246,7 @@ function prikaziNivoe(filter = "") {
                 stavka.setAttribute("aria-selected", String(stavka.textContent === izabraniNivo));
             });
             document.getElementById("openSelectedLevel").disabled = false;
+            document.getElementById("deleteSelectedLevel").disabled = false;
         });
         lista.append(opcija);
     }
@@ -254,6 +257,7 @@ async function otvoriDijalogNivoa() {
     let poruka = document.getElementById("levelListMessage");
     izabraniNivo = null;
     document.getElementById("openSelectedLevel").disabled = true;
+    document.getElementById("deleteSelectedLevel").disabled = true;
     document.getElementById("levelSearch").value = "";
     dijalog.showModal();
 
@@ -334,6 +338,257 @@ document.getElementById("openSelectedLevel").addEventListener("click", async () 
         document.getElementById("openLevelDialog").close();
     }
 });
+
+document.getElementById("deleteSelectedLevel").addEventListener("click", async () => {
+    if (!izabraniNivo || !confirm(`Obrisati nivo „${izabraniNivo}“? Biće sačuvan u rezervnim kopijama.`)) return;
+    try {
+        const res = await fetch(`/api/teren/nivoi/${encodeURIComponent(izabraniNivo)}`, { method: "DELETE" });
+        if (!res.ok) {
+            const error = await res.json();
+            throw new Error(error.poruka || `Brisanje nivoa nije uspelo: ${res.status}`);
+        }
+        izabraniNivo = null;
+        nivoiCache = null;
+        document.getElementById("deleteSelectedLevel").disabled = true;
+        document.getElementById("openSelectedLevel").disabled = true;
+        await otvoriOsvezenuListuNivoa();
+        await osveziNivoBackupove();
+    } catch (err) {
+        alert(err.message || "Brisanje nivoa nije uspelo.");
+    }
+});
+
+async function otvoriOsvezenuListuNivoa() {
+    const pretraga = document.getElementById("levelSearch").value.trim();
+    try {
+        const query = pretraga ? `?pretraga=${encodeURIComponent(pretraga)}` : "";
+        const res = await fetch(`/api/teren/nivoi${query}`);
+        if (!res.ok) throw new Error(`Učitavanje nivoa nije uspelo: ${res.status}`);
+        nivoiCache = await res.json();
+        prikaziNivoe(pretraga);
+    } catch (err) {
+        document.getElementById("levelListMessage").textContent = "Spisak nivoa trenutno nije dostupan.";
+        console.error("Greška pri osvežavanju nivoa:", err);
+    }
+}
+
+async function osveziNivoBackupove() {
+    if (osvezavanjeBackupaUtoku) return;
+    osvezavanjeBackupaUtoku = true;
+    const lista = document.getElementById("levelBackups");
+    const poruka = document.getElementById("backupMessage");
+    try {
+        const res = await fetch("/api/teren/backup");
+        if (!res.ok) throw new Error(`Učitavanje rezervnih kopija nije uspelo: ${res.status}`);
+        const backups = await res.json();
+        lista.replaceChildren();
+        if (backups.length === 0) {
+            poruka.textContent = "Prepisani i obrisani nivoi pojaviće se ovde.";
+            return;
+        }
+
+        poruka.textContent = "";
+        for (const backup of backups) {
+            const kartica = document.createElement("div");
+            kartica.className = "backup-item";
+            const izvor = document.createElement("span");
+            izvor.className = "backup-source";
+            izvor.textContent = `Backup nivoa: ${backup.naziv}`;
+            const naziv = document.createElement("input");
+            naziv.className = "backup-name";
+            naziv.type = "text";
+            naziv.placeholder = "Ime kopije";
+            naziv.maxLength = 60;
+            naziv.setAttribute("aria-label", `Ime kopije za ${backup.naziv}`);
+            const status = document.createElement("p");
+            status.className = "backup-status";
+            const odbrojavanje = document.createElement("span");
+            odbrojavanje.dataset.expiresAt = String(Date.parse(backup.sacuvan) + 60000);
+            const proveraNaziva = document.createElement("span");
+            proveraNaziva.className = "backup-name-status";
+            status.append(odbrojavanje, document.createTextNode(" · "), proveraNaziva);
+            let proveraNazivaZahtev = 0;
+            let tajmerProvereNaziva = null;
+            naziv.addEventListener("input", () => {
+                const zahtev = ++proveraNazivaZahtev;
+                clearTimeout(tajmerProvereNaziva);
+                const ime = naziv.value.trim();
+                if (!ime) {
+                    proveraNaziva.textContent = "";
+                    return;
+                }
+                proveraNaziva.textContent = "Provera naziva…";
+                tajmerProvereNaziva = setTimeout(async () => {
+                    try {
+                        const res = await fetch(`/api/teren/nivoi?pretraga=${encodeURIComponent(ime)}`);
+                        if (!res.ok) throw new Error(`Provera naziva nije uspela: ${res.status}`);
+                        const nivoi = await res.json();
+                        if (zahtev !== proveraNazivaZahtev) return;
+                        const postoji = nivoi.some(nivo => nivo === ime);
+                        proveraNaziva.textContent = postoji
+                            ? "Ovaj nivo već postoji; čuvanje će ga zameniti i napraviti njegov backup."
+                            : "Ovaj naziv je slobodan.";
+                    } catch (err) {
+                        if (zahtev !== proveraNazivaZahtev) return;
+                        proveraNaziva.textContent = "Naziv nije moguće proveriti.";
+                        console.error("Greška pri proveri imena kopije:", err);
+                    }
+                }, 250);
+            });
+
+            const pregledWrap = document.createElement("div");
+            pregledWrap.className = "backup-preview";
+            const pregledDugme = document.createElement("button");
+            pregledDugme.type = "button";
+            pregledDugme.className = "backup-preview-button";
+            pregledDugme.textContent = "◉";
+            pregledDugme.title = "Pregled nivoa";
+            pregledDugme.setAttribute("aria-label", `Pregled rezervne kopije ${backup.naziv}`);
+            const popup = document.createElement("div");
+            popup.className = "backup-preview-popup";
+            const popupTekst = document.createElement("p");
+            popupTekst.textContent = "Postavi kursor da prikažeš nivo.";
+            const previewCanvas = document.createElement("canvas");
+            popup.append(popupTekst, previewCanvas);
+            pregledWrap.append(pregledDugme, popup);
+            pregledWrap.addEventListener("mouseenter", () => ucitajPregledBackupa(backup.id, popupTekst, previewCanvas));
+            pregledWrap.addEventListener("focusin", () => ucitajPregledBackupa(backup.id, popupTekst, previewCanvas));
+
+            const kopirajDugme = document.createElement("button");
+            kopirajDugme.type = "button";
+            kopirajDugme.className = "backup-save-copy";
+            kopirajDugme.textContent = "Sačuvaj kopiju";
+            kopirajDugme.addEventListener("click", () => sacuvajKopijuBackupa(backup.id, naziv.value, kopirajDugme));
+            const odbaciDugme = document.createElement("button");
+            odbaciDugme.type = "button";
+            odbaciDugme.className = "backup-discard";
+            odbaciDugme.textContent = "Odbaci";
+            odbaciDugme.addEventListener("click", () => odbaciNivoBackup(backup.id));
+            kartica.append(izvor, naziv, pregledWrap, kopirajDugme, odbaciDugme, status);
+            lista.append(kartica);
+        }
+    } catch (err) {
+        poruka.textContent = "Rezervne kopije trenutno nisu dostupne.";
+        console.error("Greška pri učitavanju rezervnih kopija:", err);
+    } finally {
+        osvezavanjeBackupaUtoku = false;
+        osveziOdbrojavanjeBackupova();
+    }
+}
+
+async function ucitajPregledBackupa(id, poruka, previewCanvas) {
+    if (previewCanvas.dataset.loaded === "true" || previewCanvas.dataset.loading === "true") return;
+    previewCanvas.dataset.loading = "true";
+    poruka.textContent = "Učitavanje nivoa...";
+    try {
+        const res = await fetch(`/api/teren/backup/${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error(`Učitavanje pregleda nije uspelo: ${res.status}`);
+        const backup = await res.json();
+        nacrtajPregledNivoa(previewCanvas, backup.podaci);
+        previewCanvas.dataset.loaded = "true";
+        poruka.textContent = `${backup.podaci.sirina} × ${backup.podaci.visina}`;
+    } catch (err) {
+        poruka.textContent = "Pregled nije dostupan.";
+        console.error("Greška pri pregledu rezervne kopije:", err);
+    } finally {
+        delete previewCanvas.dataset.loading;
+    }
+}
+
+function nacrtajPregledNivoa(previewCanvas, nivo) {
+    const velicinaCelije = Math.max(4, Math.floor(220 / Math.max(nivo.sirina, nivo.visina)));
+    previewCanvas.width = nivo.sirina * velicinaCelije;
+    previewCanvas.height = nivo.visina * velicinaCelije;
+    previewCanvas.style.width = `${previewCanvas.width}px`;
+    previewCanvas.style.height = `${previewCanvas.height}px`;
+    const preview = previewCanvas.getContext("2d");
+    for (let y = 0; y < nivo.visina; y++) {
+        for (let x = 0; x < nivo.sirina; x++) {
+            const stanje = nivo.gridBitMemorija[y * nivo.sirina + x];
+            preview.fillStyle = ["#2e8b57", "#808080", "#87ceeb", "#f2cf5b"][stanje];
+            preview.fillRect(x * velicinaCelije, y * velicinaCelije, velicinaCelije, velicinaCelije);
+            preview.strokeStyle = "#ccc";
+            preview.strokeRect(x * velicinaCelije, y * velicinaCelije, velicinaCelije, velicinaCelije);
+            if (stanje === 1) {
+                preview.beginPath();
+                preview.moveTo(x * velicinaCelije, y * velicinaCelije);
+                preview.lineTo((x + 1) * velicinaCelije, (y + 1) * velicinaCelije);
+                preview.moveTo((x + 1) * velicinaCelije, y * velicinaCelije);
+                preview.lineTo(x * velicinaCelije, (y + 1) * velicinaCelije);
+                preview.strokeStyle = "#000";
+                preview.stroke();
+            }
+        }
+    }
+}
+
+async function sacuvajKopijuBackupa(id, naziv, dugme) {
+    naziv = naziv.trim();
+    if (!naziv || naziv.length > 60) {
+        alert("Unesite ime kopije (najviše 60 znakova).");
+        return;
+    }
+    dugme.disabled = true;
+    try {
+        const proveraRes = await fetch(`/api/teren/nivoi?pretraga=${encodeURIComponent(naziv)}`);
+        if (!proveraRes.ok) throw new Error(`Provera naziva nije uspela: ${proveraRes.status}`);
+        const nivoi = await proveraRes.json();
+        if (nivoi.some(nivo => nivo === naziv) &&
+            !confirm(`Nivo „${naziv}“ već postoji. Biće zamenjen, a njegova trenutna verzija ponuđena kao backup. Nastaviti?`)) {
+            return;
+        }
+
+        const res = await fetch(`/api/teren/backup/${encodeURIComponent(id)}/kopija`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ naziv })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.poruka || `Čuvanje kopije nije uspelo: ${res.status}`);
+        nivoiCache = null;
+        await ucitajNivo(naziv);
+        await osveziNivoBackupove();
+        alert(data.poruka);
+    } catch (err) {
+        alert(err.message || "Čuvanje kopije nije uspelo.");
+    } finally {
+        dugme.disabled = false;
+    }
+}
+
+async function odbaciNivoBackup(id) {
+    try {
+        const res = await fetch(`/api/teren/backup/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (!res.ok) {
+            const error = await res.json();
+            throw new Error(error.poruka || `Odbacivanje kopije nije uspelo: ${res.status}`);
+        }
+        await osveziNivoBackupove();
+    } catch (err) {
+        alert(err.message || "Odbacivanje kopije nije uspelo.");
+    }
+}
+
+function osveziOdbrojavanjeBackupova() {
+    let istekaoBackup = false;
+    for (const odbrojavanje of document.querySelectorAll("[data-expires-at]")) {
+        const preostalo = Number(odbrojavanje.dataset.expiresAt) - Date.now();
+        if (preostalo <= 0) {
+            odbrojavanje.textContent = "Backup je istekao.";
+            if (odbrojavanje.dataset.refreshRequested !== "true") {
+                odbrojavanje.dataset.refreshRequested = "true";
+                odbrojavanje.closest(".backup-item")?.remove();
+                istekaoBackup = true;
+            }
+            continue;
+        }
+        const sekunde = Math.ceil(preostalo / 1000);
+        const minuti = Math.floor(sekunde / 60);
+        const ostatakSekundi = sekunde % 60;
+        odbrojavanje.textContent = `Preostalo za kopiranje: ${minuti}:${String(ostatakSekundi).padStart(2, "0")}`;
+    }
+    if (istekaoBackup) void osveziNivoBackupove();
+}
 
 const bojeStanjaDela = ["#2e8b57", "#808080", "#87ceeb", "#f2cf5b"];
 
@@ -738,3 +993,5 @@ async function izvrsiIstorijskiKorak(akcija) {
 // Pokretanje inicijalnog stanja
 inicijalizujGrid();
 osveziBrojOstrvaGrafa();
+osveziNivoBackupove();
+setInterval(osveziOdbrojavanjeBackupova, 1000);

@@ -71,11 +71,13 @@ namespace TerenSimulatorApi.Controllers
                 Veze = veze
             };
 
-            await Task.WhenAll(
-                _redisService.SnimiNivoAsync(naziv, podaci),
-                _neo4jService.SnimiGrafZaNivoAsync(naziv, teren.Ostrva, veze));
+            string? backupId = await _redisService.SnimiNivoAsync(naziv, podaci);
+            await _neo4jService.SnimiGrafZaNivoAsync(naziv, teren.Ostrva, veze);
 
-            return Ok(new { poruka = $"Nivo '{naziv}' uspešno sačuvan u Redis i Neo4j!", data = podaci });
+            string poruka = backupId is null
+                ? $"Nivo '{naziv}' uspešno sačuvan u Redis i Neo4j!"
+                : $"Nivo '{naziv}' je sačuvan. Prethodna verzija je arhivirana.";
+            return Ok(new { poruka, data = podaci, backupId });
         }
 
         [HttpPost("undo")]
@@ -128,6 +130,61 @@ namespace TerenSimulatorApi.Controllers
         public async Task<IActionResult> UcitajNaziveNivoa([FromQuery] string pretraga = "")
         {
             return Ok(await _redisService.UcitajNaziveNivoaAsync(pretraga));
+        }
+
+        [HttpGet("backup")]
+        public async Task<IActionResult> UcitajNivoBackupove()
+        {
+            return Ok(await _redisService.UcitajNivoBackupoveAsync());
+        }
+
+        [HttpGet("backup/{id}")]
+        public async Task<IActionResult> UcitajNivoBackup(string id)
+        {
+            var backup = await _redisService.UcitajNivoBackupAsync(id);
+            return backup is null ? NotFound(new { poruka = "Rezervna kopija nije pronađena." }) : Ok(backup);
+        }
+
+        [HttpPost("backup/{id}/kopija")]
+        public async Task<IActionResult> SacuvajKopijuBackupa(
+            string id,
+            [FromBody] SacuvajKopijuBackupaRequest request)
+        {
+            string naziv = request.Naziv?.Trim() ?? string.Empty;
+            if (naziv.Length is < 1 or > 60)
+            {
+                return BadRequest(new { poruka = "Naziv nivoa mora imati između 1 i 60 znakova." });
+            }
+
+            var backup = await _redisService.SacuvajKopijuBackupaAsync(id, naziv);
+            if (backup is null) return NotFound(new { poruka = "Rezervna kopija nije pronađena." });
+
+            await _neo4jService.SnimiGrafZaNivoAsync(
+                naziv, backup.Podaci.Ostrva, backup.Podaci.Veze);
+            await _redisService.OdbaciNivoBackupAsync(id);
+            return Ok(new { poruka = $"Kopija rezervne verzije je sačuvana kao nivo '{naziv}'.", data = backup.Podaci });
+        }
+
+        [HttpDelete("backup/{id}")]
+        public async Task<IActionResult> OdbaciNivoBackup(string id)
+        {
+            if (!await _redisService.OdbaciNivoBackupAsync(id))
+            {
+                return NotFound(new { poruka = "Rezervna kopija nije pronađena." });
+            }
+            return NoContent();
+        }
+
+        [HttpDelete("nivoi/{naziv}")]
+        public async Task<IActionResult> ObrisiNivo(string naziv)
+        {
+            if (!await _redisService.ObrisiNivoAsync(naziv))
+            {
+                return NotFound(new { poruka = $"Nivo '{naziv}' nije pronađen." });
+            }
+
+            await _neo4jService.ObrisiGrafZaNivoAsync(naziv);
+            return NoContent();
         }
 
         [HttpGet("delovi")]

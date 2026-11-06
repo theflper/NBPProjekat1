@@ -42,6 +42,17 @@ namespace TerenSimulatorApi.Services
             });
         }
 
+        public async Task ObrisiGrafZaNivoAsync(string nazivNivoa)
+        {
+            using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
+            await session.ExecuteWriteAsync(async tx =>
+            {
+                await tx.RunAsync(
+                    "MATCH (o:Ostrvo {nivo: $naziv}) DETACH DELETE o",
+                    new { naziv = nazivNivoa });
+            });
+        }
+
         public async Task<GraphIslandListResponse> UcitajIdOstrvaAsync(
             string nazivNivoa,
             CancellationToken cancellationToken)

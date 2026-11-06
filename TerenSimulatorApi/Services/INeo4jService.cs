@@ -5,6 +5,7 @@ namespace TerenSimulatorApi.Services
     public interface INeo4jService
     {
         Task SnimiGrafZaNivoAsync(string nazivNivoa, List<Ostrvo> ostrva, List<VezaMosta> veze);
+        Task ObrisiGrafZaNivoAsync(string nazivNivoa);
         Task<GraphIslandListResponse> UcitajIdOstrvaAsync(string nazivNivoa, CancellationToken cancellationToken);
         Task<List<int>> PronadjiHamiltonovPutAsync(string nazivNivoa);
         Task<CycleSearchResponse> PronadjiCikluseAsync(string nazivNivoa, int duzina, int limit, CancellationToken cancellationToken);
