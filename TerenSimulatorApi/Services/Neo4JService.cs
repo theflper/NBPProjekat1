@@ -9,6 +9,8 @@ namespace TerenSimulatorApi.Services
 
         public Neo4jService(IConfiguration config)
         {
+            // Povezivanje se konfiguriše kroz Neo4j:Uri, Neo4j:User i Neo4j:Password.
+            // IDriver je deljen između poziva; sesija se otvara zasebno za svaku operaciju.
             string uri = config["Neo4j:Uri"] ?? "neo4j://localhost:7687";
             string user = config["Neo4j:User"] ?? "neo4j";
             string pass = config["Neo4j:Password"] ?? "graf1234";
@@ -17,13 +19,18 @@ namespace TerenSimulatorApi.Services
 
         public async Task SnimiGrafZaNivoAsync(string nazivNivoa, List<Ostrvo> ostrva, List<VezaMosta> veze)
         {
+            // Graf nivoa čuvamo u bazi neo4j. Sve izmene su u jednoj write transakciji:
+            // uklanjamo staru verziju, pa kreiramo ostrva i veze iz novih podataka.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             await session.ExecuteWriteAsync(async tx =>
             {
+                // DETACH DELETE uklanja i postojeće veze ostrva da ne ostanu viseće relacije.
+                // Parametri se prosleđuju odvojeno od Cypher upita, umesto interpolacije teksta.
                 await tx.RunAsync("MATCH (o:Ostrvo {nivo: $naziv}) DETACH DELETE o", new { naziv = nazivNivoa });
 
                 if (ostrva.Count > 0)
                 {
+                    // UNWIND pretvara prosleđenu listu ID-jeva u čvorove sa oznakom Ostrvo.
                     await tx.RunAsync(
                         "UNWIND $idJevi AS id CREATE (:Ostrvo {nivo: $nivo, id: id})",
                         new { nivo = nazivNivoa, idJevi = ostrva.Select(o => o.Id).ToArray() });
@@ -31,6 +38,7 @@ namespace TerenSimulatorApi.Services
 
                 if (veze.Count > 0)
                 {
+                    // Veza se kreira samo ako oba krajnja ostrva postoje u istom nivou.
                     var vezeZaUpis = veze.Select(v => new { v.Ostrvo1Id, v.Ostrvo2Id }).ToArray();
                     await tx.RunAsync(
                         @"UNWIND $veze AS veza
@@ -44,6 +52,7 @@ namespace TerenSimulatorApi.Services
 
         public async Task ObrisiGrafZaNivoAsync(string nazivNivoa)
         {
+            // Briše sve čvorove nivoa i njihove relacije, u write transakciji.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             await session.ExecuteWriteAsync(async tx =>
             {
@@ -57,6 +66,7 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
+            // Čitanje koristi read transakciju; identifikatori se vraćaju sortirani radi stabilnog rezultata.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -77,6 +87,7 @@ namespace TerenSimulatorApi.Services
 
         public async Task<List<int>> PronadjiHamiltonovPutAsync(string nazivNivoa)
         {
+            // Ovaj upit traži u grafu put dužine brojOstrva - 1 koji posećuje svako ostrvo tačno jednom.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -108,6 +119,7 @@ namespace TerenSimulatorApi.Services
             int limit,
             CancellationToken cancellationToken)
         {
+            // Broj čvorova se proverava unapred kako bi se nemoguća dužina odbila bez pretrage puteva.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -123,6 +135,8 @@ namespace TerenSimulatorApi.Services
                     return new CycleSearchResponse(duzina, limit, new List<List<int>>());
                 }
 
+                // Upit ograničava cikluse na nivo, uklanja duplikate i koristi uslove za
+                // kanonski početni čvor/smer, da se isti ciklus ne vrati u više zapisa.
                 const string query = @"
                     MATCH path = (start:Ostrvo {nivo: $nivo})-[:POVEZAN_MOSTOM*3..]-(start)
                     WITH path, nodes(path) AS pathNodes
@@ -158,6 +172,7 @@ namespace TerenSimulatorApi.Services
             int? trazeniMaksimum,
             CancellationToken cancellationToken)
         {
+            // Maksimalna dužina puta ograničena je brojem čvorova nivoa i opcionim zahtevom klijenta.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -170,6 +185,8 @@ namespace TerenSimulatorApi.Services
                 int dinamičkiMaksimum = Math.Max(0, brojOstrva - 1);
                 int maksimalnoKoraka = Math.Clamp(trazeniMaksimum ?? dinamičkiMaksimum, 0, dinamičkiMaksimum);
 
+                // shortestPath traži najkraću putanju između ID-jeva u istom nivou;
+                // ako nema odgovarajuće putanje, odgovor sadrži null za putanju i broj koraka.
                 const string query = @"
                     MATCH (start:Ostrvo {nivo: $nivo, id: $pocetak})
                     MATCH (end:Ostrvo {nivo: $nivo, id: $kraj})
@@ -203,6 +220,7 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
+            // Neo4j vraća susedstvo; komponente se zatim obilaze u aplikaciji BFS-om.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -222,6 +240,7 @@ namespace TerenSimulatorApi.Services
                     susedstva[id] = susedi.Select(Convert.ToInt32).ToHashSet();
                 }
 
+                // BFS formira svaku komponentu jednom; bira se najveća, a ostala ostrva se označavaju kao nepovezana.
                 var poseceni = new HashSet<int>();
                 var komponente = new List<List<int>>();
                 foreach (int pocetak in susedstva.Keys.OrderBy(id => id))
@@ -264,6 +283,7 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
+            // Stepen je broj relacija ostrva; OPTIONAL MATCH uključuje i izolovana ostrva sa stepenom nula.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {

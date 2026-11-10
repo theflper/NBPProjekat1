@@ -188,5 +188,5 @@ C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\ref\TerenSimulatorApi.dll
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\awu4fv6qk6-{0}-bkgmvader5-bkgmvader5.gz
 C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\1uymk4vj56-{0}-yvbddhpgj2-yvbddhpgj2.gz
-C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\lh2lpdgnsm-{0}-gtrd6p5md6-gtrd6p5md6.gz
-C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\fqvom8lbxn-{0}-mlokvptgb2-mlokvptgb2.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\lh2lpdgnsm-{0}-mewb10x63x-mewb10x63x.gz
+C:\Users\Filip\source\repos\projekti\ProjekatHibrid\TerenSimulatorApi\obj\Debug\net9.0\compressed\fqvom8lbxn-{0}-u032ct2qvn-u032ct2qvn.gz

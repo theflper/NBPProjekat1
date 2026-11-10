@@ -26,10 +26,12 @@ namespace TerenSimulatorApi.Services
 
         public RedisService(IConfiguration config)
         {
+            // Adresa Redis servera dolazi iz ConnectionStrings:Redis; lokalni podrazumevani server je localhost:6379.
             string connStr = config.GetConnectionString("Redis") ?? "localhost:6379";
             _redis = ConnectionMultiplexer.Connect(connStr);
         }
 
+        // Vraća logičku Redis bazu (podrazumevano DB 0); ConnectionMultiplexer se deli kroz servis.
         public IDatabase GetDb() => _redis.GetDatabase();
 
         // Pomoćna unutrašnja klasa koja osigurava da se u Redis-u čuva byte[] (bit-pakovano)
@@ -99,6 +101,7 @@ namespace TerenSimulatorApi.Services
         public async Task<string?> SnimiNivoAsync(string naziv, PodaciGrida data)
         {
             var db = GetDb();
+            // Ako ključ već postoji, čuva se njegova prethodna vrednost kao privremena kopija pre zamene.
             RedisValue previousJson = await db.StringGetAsync(LevelKey(naziv));
             string? backupId = null;
             if (!previousJson.IsNullOrEmpty)
@@ -108,7 +111,9 @@ namespace TerenSimulatorApi.Services
 
             var storageModel = RedisGridStorage.FromPodaciGrida(data);
             string json = JsonSerializer.Serialize(storageModel);
+            // Glavni nivo nema TTL: ostaje u Redis-u dok se eksplicitno ne obriše ili dok Redis ne ukloni podatke.
             await db.StringSetAsync(LevelKey(naziv), json);
+            // Zaseban sortirani indeks služi za prikaz naziva i rangiranje po vremenu poslednjeg čuvanja.
             await db.SortedSetAddAsync(LevelIndexKey, naziv, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             return backupId;
         }
@@ -116,6 +121,7 @@ namespace TerenSimulatorApi.Services
         public async Task<PodaciGrida?> UcitajNivoAsync(string naziv)
         {
             var db = GetDb();
+            // Nivo je JSON vrednost pod ključem nivo:{naziv}; nepostojeći ključ znači da nivo nije sačuvan.
             string? json = await db.StringGetAsync(LevelKey(naziv));
             if (string.IsNullOrEmpty(json)) return null;
 
@@ -133,8 +139,10 @@ namespace TerenSimulatorApi.Services
         public async Task<List<string>> UcitajNaziveNivoaAsync(string pretraga = "")
         {
             var db = GetDb();
+            // Indeks može nedostajati kod starijih zapisa; po potrebi se rekonstruiše iz ključeva nivo:*.
             await EnsureLevelIndexAsync(db);
 
+            // Bez filtera se čita 10 najskorije ažuriranih naziva; sa filterom se čitaju svi pa filtriraju.
             var nazivi = await db.SortedSetRangeByRankAsync(
                 LevelIndexKey,
                 0,
@@ -150,6 +158,7 @@ namespace TerenSimulatorApi.Services
         public async Task<List<NivoBackupResponse>> UcitajNivoBackupoveAsync()
         {
             var db = GetDb();
+            // Backup ključevi imaju Redis TTL, ali sortirani indeks nema; uklanjamo stare reference radi održavanja indeksa.
             long cutoff = DateTimeOffset.UtcNow.Subtract(LevelBackupLifetime).ToUnixTimeMilliseconds();
             RedisValue[] expiredIds = await db.SortedSetRangeByScoreAsync(
                 LevelBackupIndexKey, double.NegativeInfinity, cutoff);
@@ -159,6 +168,7 @@ namespace TerenSimulatorApi.Services
                 await db.SortedSetRemoveAsync(LevelBackupIndexKey, expiredIds);
             }
 
+            // Indeks je sortiran po vremenu nastanka; za svaki ID učitava se sadržaj zasebnog backup ključa.
             RedisValue[] ids = await db.SortedSetRangeByRankAsync(
                 LevelBackupIndexKey, 0, -1, Order.Descending);
             var results = await Task.WhenAll(ids.Select(async id =>
@@ -166,6 +176,7 @@ namespace TerenSimulatorApi.Services
                 string? json = await db.StringGetAsync(BackupKey(id.ToString()));
                 if (string.IsNullOrEmpty(json))
                 {
+                    // TTL može isteći pre čišćenja indeksa, zato se uklanja i napušteni ID.
                     await db.SortedSetRemoveAsync(LevelBackupIndexKey, id);
                     return null;
                 }
@@ -181,6 +192,7 @@ namespace TerenSimulatorApi.Services
         public async Task<NivoBackupDetaljiResponse?> UcitajNivoBackupAsync(string id)
         {
             var db = GetDb();
+            // Sadržaj kopije može već biti istekao po TTL-u, čak i ako njen ID još postoji u indeksu.
             string? json = await db.StringGetAsync(BackupKey(id));
             if (string.IsNullOrEmpty(json)) return null;
 
@@ -194,6 +206,7 @@ namespace TerenSimulatorApi.Services
 
         public async Task<NivoBackupDetaljiResponse?> SacuvajKopijuBackupaAsync(string id, string naziv)
         {
+            // Kopiranje prvo učitava privremenu kopiju, a zatim snima podatke kao običan, trajan nivo.
             var backup = await UcitajNivoBackupAsync(id);
             if (backup is null) return null;
 
@@ -204,6 +217,7 @@ namespace TerenSimulatorApi.Services
         public async Task<bool> OdbaciNivoBackupAsync(string id)
         {
             var db = GetDb();
+            // Brišu se i sadržaj kopije i njen indeksni zapis; rezultat pokazuje da li je ključ sadržaja postojao.
             bool obrisan = await db.KeyDeleteAsync(BackupKey(id));
             await db.SortedSetRemoveAsync(LevelBackupIndexKey, id);
             return obrisan;
@@ -212,10 +226,12 @@ namespace TerenSimulatorApi.Services
         public async Task<bool> ObrisiNivoAsync(string naziv)
         {
             var db = GetDb();
+            // Briše se samo postojeći nivo; pre brisanja se njegova trenutna vrednost arhivira na jedan minut.
             RedisValue json = await db.StringGetAsync(LevelKey(naziv));
             if (json.IsNullOrEmpty) return false;
 
             await ArhivirajNivoAsync(db, naziv, json.ToString());
+            // Podaci i indeks su zasebni ključevi, pa se moraju ukloniti oba.
             await db.KeyDeleteAsync(LevelKey(naziv));
             await db.SortedSetRemoveAsync(LevelIndexKey, naziv);
             return true;
@@ -235,14 +251,17 @@ namespace TerenSimulatorApi.Services
                 Sacuvan = DateTimeOffset.FromUnixTimeMilliseconds(timestamp),
                 PodaciJson = podaciJson
             };
+            // Sadržaj kopije automatski ističe posle LevelBackupLifetime (1 min); indeksni zapis se čisti pri čitanju.
             await db.StringSetAsync(
                 BackupKey(id),
                 JsonSerializer.Serialize(backup),
                 LevelBackupLifetime);
+            // Score je Unix vreme kreiranja, kojim se kopije sortiraju; ovaj indeksni ključ sam po sebi nema TTL.
             await db.SortedSetAddAsync(LevelBackupIndexKey, id, timestamp);
             return id;
         }
 
+        // Šema ključeva: nivo:{naziv} čuva podatke, a nivoi:backup:{id} čuva privremenu kopiju.
         private static RedisKey LevelKey(string naziv) => $"nivo:{naziv}";
         private static RedisKey BackupKey(string id) => $"nivoi:backup:{id}";
 
@@ -254,6 +273,7 @@ namespace TerenSimulatorApi.Services
             {
                 if (_levelIndexInitialized) return;
                 var legacyEntries = new List<SortedSetEntry>();
+                // Rekonstrukcija indeksnog sorted seta zahteva skeniranje ključeva na svakom povezanom Redis endpoint-u.
                 foreach (var endpoint in _redis.GetEndPoints())
                 {
                     var server = _redis.GetServer(endpoint);
@@ -274,6 +294,7 @@ namespace TerenSimulatorApi.Services
                 }
                 if (legacyEntries.Count > 0)
                 {
+                    // When.NotExists čuva postojeće vremenske rangove; za stare ključeve koji nemaju rang koristi se 0.
                     var indexTasks = legacyEntries.Select(entry =>
                         db.SortedSetAddAsync(LevelIndexKey, entry.Element, entry.Score, When.NotExists));
                     await Task.WhenAll(indexTasks);
@@ -289,14 +310,17 @@ namespace TerenSimulatorApi.Services
         public async Task SacuvajDeoAsync(DeoTerenaDto deo)
         {
             byte[] packed = UpakujDeo(deo);
+            // Normalizovano ime obezbeđuje da pretraga i upis koriste isti Redis ključ bez obzira na velika/mala slova.
             string normalizedName = deo.Naziv.Trim().ToUpperInvariant();
             RedisKey deoKey = PartKey(normalizedName);
             var db = GetDb();
+            // Hash čuva naziv za prikaz i binarno upakovane podatke; zapis se prepisuje ako deo istog imena već postoji.
             await db.HashSetAsync(deoKey, new HashEntry[]
             {
                 new("naziv", deo.Naziv.Trim()),
                 new("podaci", packed)
             });
+            // Indeks prati vreme poslednjeg upisa i omogućava sortiranu pretragu delova.
             await db.SortedSetAddAsync(PartIndexKey, normalizedName, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
@@ -307,6 +331,7 @@ namespace TerenSimulatorApi.Services
 
             var db = GetDb();
             var matchingEntries = new List<SortedSetEntry>();
+            // Redis sorted set nema indeks po podnizu, pa se nazivi iz indeksa skeniraju i filtriraju u aplikaciji.
             await foreach (SortedSetEntry entry in db.SortedSetScanAsync(PartIndexKey, pageSize: 500))
             {
                 if (entry.Element.ToString().Contains(trimmedSearch, StringComparison.OrdinalIgnoreCase))
@@ -325,6 +350,7 @@ namespace TerenSimulatorApi.Services
         public async Task<List<DeoTerenaDto>> UcitajSkorasnjeDeloveAsync()
         {
             var db = GetDb();
+            // Čita se najviše pet poslednje korišćenih imena, pa se njihovi podaci učitavaju iz hash ključeva.
             RedisValue[] names = await db.SortedSetRangeByRankAsync(
                 RecentPartsKey, 0, 4, Order.Descending);
             var tasks = names.Select(name => UcitajDeoAsync(name.ToString()));
@@ -336,8 +362,10 @@ namespace TerenSimulatorApi.Services
         {
             string normalizedName = naziv.Trim().ToUpperInvariant();
             var db = GetDb();
+            // Ne dodajemo u listu skorašnjih korišćenja deo koji nije sačuvan u bazi.
             if (!await db.KeyExistsAsync(PartKey(normalizedName))) return false;
 
+            // Score je vreme korišćenja; lista se održava na najviše pet elemenata.
             await db.SortedSetAddAsync(
                 RecentPartsKey,
                 normalizedName,
@@ -353,6 +381,7 @@ namespace TerenSimulatorApi.Services
         private async Task<DeoTerenaDto?> UcitajDeoAsync(string normalizedName)
         {
             var db = GetDb();
+            // Hash čuva polja "naziv" i "podaci"; nedostajući/nepotpuni hash tretira se kao nepostojeći zapis.
             RedisValue[] values = await db.HashGetAsync(
                 PartKey(normalizedName), new RedisValue[] { "naziv", "podaci" });
             if (values.Length != 2 || values[0].IsNullOrEmpty || values[1].IsNullOrEmpty)
@@ -377,6 +406,7 @@ namespace TerenSimulatorApi.Services
 
         private static RedisKey PartKey(string normalizedName)
         {
+            // Base64URL kodira ime u siguran deo ključa; isto normalizovano ime daje isti ključ.
             string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(normalizedName))
                 .TrimEnd('=').Replace('+', '-').Replace('/', '_');
             return $"deo:{encoded}";
@@ -415,6 +445,7 @@ namespace TerenSimulatorApi.Services
             return true;
         }
 
+        // Undo/redo su Redis liste odvojene po ID-u istorije; svaki stek zadržava najviše 20 stanja.
         private static string UndoKey(string istorijaId) => $"istorija:{istorijaId}:undo";
         private static string RedoKey(string istorijaId) => $"istorija:{istorijaId}:redo";
 
@@ -425,18 +456,21 @@ namespace TerenSimulatorApi.Services
             string json = JsonSerializer.Serialize(storageModel);
 
             string undoKey = UndoKey(istorijaId);
+            // Novo undo stanje ide na početak liste; trim uklanja starije stavke van opsega 0..19.
             await db.ListLeftPushAsync(undoKey, json);
             await db.ListTrimAsync(undoKey, 0, 19);
+            // Svaka nova izmena poništava redo istoriju, jer više ne pripada trenutnoj grani izmena.
             await db.KeyDeleteAsync(RedoKey(istorijaId));
         }
 
         public async Task<PodaciGrida?> PopUndoAsync(string istorijaId, PodaciGrida trenutnoStanje)
         {
             var db = GetDb();
+            // Pop uklanja najnovije undo stanje; ako ga nema, nema šta da se vrati.
             string? prethodnoJson = await db.ListLeftPopAsync(UndoKey(istorijaId));
             if (string.IsNullOrEmpty(prethodnoJson)) return null;
 
-            // Trenutno stanje prebacujemo na Redo stek (pakujemo u byte[])
+            // Trenutno stanje prebacujemo na redo stek, uz isto ograničenje od 20 unosa.
             var trenutnoStorage = RedisGridStorage.FromPodaciGrida(trenutnoStanje);
             string redoKey = RedoKey(istorijaId);
             await db.ListLeftPushAsync(redoKey, JsonSerializer.Serialize(trenutnoStorage));
@@ -449,10 +483,11 @@ namespace TerenSimulatorApi.Services
         public async Task<PodaciGrida?> PopRedoAsync(string istorijaId, PodaciGrida trenutnoStanje)
         {
             var db = GetDb();
+            // Pop uklanja najnovije redo stanje; trenutno stanje se zatim čuva na undo steku.
             string? sledeceJson = await db.ListLeftPopAsync(RedoKey(istorijaId));
             if (string.IsNullOrEmpty(sledeceJson)) return null;
 
-            // Vraćamo trenutno stanje nazad na Undo stek (pakujemo u byte[])
+            // Održava se isti limit od 20 stanja na undo steku.
             var trenutnoStorage = RedisGridStorage.FromPodaciGrida(trenutnoStanje);
             string undoKey = UndoKey(istorijaId);
             await db.ListLeftPushAsync(undoKey, JsonSerializer.Serialize(trenutnoStorage));
@@ -465,6 +500,7 @@ namespace TerenSimulatorApi.Services
         public async Task OcistiIstorijuAsync(string istorijaId)
         {
             var db = GetDb();
+            // Istorija jednog uređivanja sastoji se od dva odvojena ključa, pa se brišu oba steka.
             await db.KeyDeleteAsync(UndoKey(istorijaId));
             await db.KeyDeleteAsync(RedoKey(istorijaId));
         }
