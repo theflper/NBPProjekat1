@@ -90,14 +90,15 @@ namespace TerenSimulatorApi.Services
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
-                // 1. Brza provera: broj ostrva i da li postoji izolovano ostrvo (stepen 0).
+                // 1. Brza provera broja čvorova i postojanja izolovanog ostrva (stepen 0).
                 const string checkQuery = @"
                     MATCH (o:Ostrvo {nivo: $nivo})
                     OPTIONAL MATCH (o)-[r:POVEZAN_MOSTOM]-(:Ostrvo {nivo: $nivo})
                     WITH o.id AS id, count(r) AS deg
-                    RETURN count(o) AS totalNodes,
-                        any(x IN collect(deg) WHERE x = 0) AS hasIsolated,
-                        collect(id) AS nodeIds";
+                    WITH collect({id: id, deg: deg}) AS nodesInfo
+                    RETURN size(nodesInfo) AS totalNodes,
+                        any(x IN nodesInfo WHERE x.deg = 0) AS hasIsolated,
+                        [x IN nodesInfo | x.id] AS nodeIds";
 
                 var checkCursor = await tx.RunAsync(checkQuery, new { nivo = nazivNivoa });
                 if (!await checkCursor.FetchAsync())
@@ -114,14 +115,15 @@ namespace TerenSimulatorApi.Services
                 if (totalNodes == 1) return new List<int> { nodeIds[0] };
                 if (hasIsolated) return new List<int>();
 
-                // 2. Tražimo putanju dužine totalNodes - 1 i odmah odbacujemo svaku gde se čvor ponovi.
+                // 2. Tražimo putanju dužine totalNodes - 1 i odbacujemo svaku gde se čvor ponovi.
                 int targetLength = totalNodes - 1;
                 string pathQuery = $@"
                     MATCH path = (start:Ostrvo {{nivo: $nivo}})-[:POVEZAN_MOSTOM*{targetLength}..{targetLength}]-(end:Ostrvo {{nivo: $nivo}})
                     WHERE all(node IN nodes(path) WHERE node.nivo = $nivo)
                     WITH [nd IN nodes(path) | nd.id] AS ids
                     WHERE size(ids) = {totalNodes}
-                    AND all(idx IN range(0, size(ids) - 2) WHERE NOT ids[idx] IN ids[(idx + 1)..])
+                    AND all(i IN range(0, size(ids) - 1) WHERE
+                            none(j IN range(0, size(ids) - 1) WHERE i <> j AND ids[i] = ids[j]))
                     RETURN ids AS putanja
                     LIMIT 1";
 

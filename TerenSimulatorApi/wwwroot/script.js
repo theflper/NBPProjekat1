@@ -906,13 +906,26 @@ function pronadjiNajveciStepen() {
 
 async function analizirajNivo() {
     let naziv = document.getElementById("nazivNivoa").value.trim();
-    let res = await fetch(`/api/teren/analiza/${naziv}`);
-    let data = await res.json();
     let div = document.getElementById("rezultat");
-    if (data.uspesno) {
-        div.innerHTML = "Pronađen Hamiltonov put: <br>" + data.putanja.join(" ➔ ");
-    } else {
-        div.innerHTML = "Hamiltonov put ne postoji u ovom nivou!";
+    if (!naziv) {
+        div.textContent = "Unesite naziv nivoa!";
+        return;
+    }
+    try {
+        let res = await fetch(`/api/teren/analiza/${encodeURIComponent(naziv)}`);
+        let text = await res.text();
+        let data = text ? JSON.parse(text) : {};
+        if (!res.ok) {
+            div.textContent = data.detail || data.title || data.poruka || `Greška na serveru (${res.status}).`;
+            return;
+        }
+        if (data.uspesno) {
+            div.innerHTML = "Pronađen Hamiltonov put: <br>" + data.putanja.join(" ➔ ");
+        } else {
+            div.innerHTML = "Hamiltonov put ne postoji u ovom nivou!";
+        }
+    } catch (err) {
+        div.textContent = `Analiza nije uspela: ${err.message}`;
     }
 }
 
