@@ -87,27 +87,50 @@ namespace TerenSimulatorApi.Services
 
         public async Task<List<int>> PronadjiHamiltonovPutAsync(string nazivNivoa)
         {
-            // Ovaj upit traži u grafu put dužine brojOstrva - 1 koji posećuje svako ostrvo tačno jednom.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
-                string query = @"
+                // 1. Brza provera: broj ostrva i da li postoji izolovano ostrvo (stepen 0).
+                const string checkQuery = @"
                     MATCH (o:Ostrvo {nivo: $nivo})
-                    WITH count(o) as totalNodes
-                    MATCH path = (start:Ostrvo {nivo: $nivo})-[r:POVEZAN_MOSTOM*]-(end:Ostrvo {nivo: $nivo})
-                    WHERE length(path) = totalNodes - 1
-                    WITH path, nodes(path) as nodesInPath, totalNodes
-                    UNWIND nodesInPath as node
-                    WITH path, totalNodes, collect(DISTINCT node) as uniqueNodes
-                    WHERE size(uniqueNodes) = totalNodes
-                    RETURN [nd IN nodes(path) | nd.id] as putanja
+                    OPTIONAL MATCH (o)-[r:POVEZAN_MOSTOM]-(:Ostrvo {nivo: $nivo})
+                    WITH o.id AS id, count(r) AS deg
+                    RETURN count(o) AS totalNodes,
+                        any(x IN collect(deg) WHERE x = 0) AS hasIsolated,
+                        collect(id) AS nodeIds";
+
+                var checkCursor = await tx.RunAsync(checkQuery, new { nivo = nazivNivoa });
+                if (!await checkCursor.FetchAsync())
+                    return new List<int>();
+
+                int totalNodes = checkCursor.Current["totalNodes"].As<int>();
+                bool hasIsolated = checkCursor.Current["hasIsolated"].As<bool>();
+                var nodeIds = checkCursor.Current["nodeIds"].As<List<object>>()
+                    .Select(Convert.ToInt32)
+                    .OrderBy(id => id)
+                    .ToList();
+
+                if (totalNodes == 0) return new List<int>();
+                if (totalNodes == 1) return new List<int> { nodeIds[0] };
+                if (hasIsolated) return new List<int>();
+
+                // 2. Tražimo putanju dužine totalNodes - 1 i odmah odbacujemo svaku gde se čvor ponovi.
+                int targetLength = totalNodes - 1;
+                string pathQuery = $@"
+                    MATCH path = (start:Ostrvo {{nivo: $nivo}})-[:POVEZAN_MOSTOM*{targetLength}..{targetLength}]-(end:Ostrvo {{nivo: $nivo}})
+                    WHERE all(node IN nodes(path) WHERE node.nivo = $nivo)
+                    WITH [nd IN nodes(path) | nd.id] AS ids
+                    WHERE size(ids) = {totalNodes}
+                    AND all(idx IN range(0, size(ids) - 2) WHERE NOT ids[idx] IN ids[(idx + 1)..])
+                    RETURN ids AS putanja
                     LIMIT 1";
 
-                var cursor = await tx.RunAsync(query, new { nivo = nazivNivoa });
+                var cursor = await tx.RunAsync(pathQuery, new { nivo = nazivNivoa });
                 if (await cursor.FetchAsync())
                 {
-                    var putanjaList = cursor.Current["putanja"].As<List<object>>();
-                    return putanjaList.Select(x => Convert.ToInt32(x)).ToList();
+                    return cursor.Current["putanja"].As<List<object>>()
+                        .Select(Convert.ToInt32)
+                        .ToList();
                 }
                 return new List<int>();
             });
@@ -119,7 +142,6 @@ namespace TerenSimulatorApi.Services
             int limit,
             CancellationToken cancellationToken)
         {
-            // Broj čvorova se proverava unapred kako bi se nemoguća dužina odbila bez pretrage puteva.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -135,27 +157,27 @@ namespace TerenSimulatorApi.Services
                     return new CycleSearchResponse(duzina, limit, new List<List<int>>());
                 }
 
-                // Upit ograničava cikluse na nivo, uklanja duplikate i koristi uslove za
-                // kanonski početni čvor/smer, da se isti ciklus ne vrati u više zapisa.
-                const string query = @"
-                    MATCH path = (start:Ostrvo {nivo: $nivo})-[:POVEZAN_MOSTOM*3..]-(start)
-                    WITH path, nodes(path) AS pathNodes
-                    WHERE length(path) = $duzina
-                      AND all(node IN pathNodes WHERE node.nivo = $nivo)
-                    WITH pathNodes,
-                         reduce(ids = [], node IN pathNodes |
-                             CASE WHEN node.id IN ids THEN ids ELSE ids + node.id END) AS uniqueIds
+                // duzina je već validirana u [3, brojOstrva], pa je bezbedno umetnuti u raspon relacije.
+                string query = $@"
+                    MATCH path = (start:Ostrvo {{nivo: $nivo}})-[:POVEZAN_MOSTOM*{duzina}..{duzina}]-(start)
+                    WITH nodes(path) AS pathNodes
+                    WHERE all(node IN pathNodes WHERE node.nivo = $nivo)
+                    WITH pathNodes[0..-1] AS cycleNodes
+                    WITH cycleNodes,
+                        reduce(ids = [], node IN cycleNodes |
+                            CASE WHEN node.id IN ids THEN ids ELSE ids + node.id END) AS uniqueIds
                     WHERE size(uniqueIds) = $duzina
-                      AND pathNodes[0].id = reduce(minId = uniqueIds[0], id IN uniqueIds |
-                          CASE WHEN id < minId THEN id ELSE minId END)
-                      AND pathNodes[1].id < pathNodes[size(pathNodes) - 2].id
-                    RETURN [node IN pathNodes | node.id] AS ciklus
+                    AND cycleNodes[0].id = reduce(minId = uniqueIds[0], id IN uniqueIds |
+                        CASE WHEN id < minId THEN id ELSE minId END)
+                    AND cycleNodes[1].id < cycleNodes[size(cycleNodes) - 1].id
+                    RETURN [node IN cycleNodes | node.id] AS ciklus
                     LIMIT $limit";
 
                 var cursor = await tx.RunAsync(query, new { nivo = nazivNivoa, duzina, limit });
                 var ciklusi = new List<List<int>>();
                 while (await cursor.FetchAsync())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     ciklusi.Add(cursor.Current["ciklus"].As<List<object>>()
                         .Select(Convert.ToInt32)
                         .ToList());
@@ -172,7 +194,6 @@ namespace TerenSimulatorApi.Services
             int? trazeniMaksimum,
             CancellationToken cancellationToken)
         {
-            // Maksimalna dužina puta ograničena je brojem čvorova nivoa i opcionim zahtevom klijenta.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -185,22 +206,19 @@ namespace TerenSimulatorApi.Services
                 int dinamičkiMaksimum = Math.Max(0, brojOstrva - 1);
                 int maksimalnoKoraka = Math.Clamp(trazeniMaksimum ?? dinamičkiMaksimum, 0, dinamičkiMaksimum);
 
-                // shortestPath traži najkraću putanju između ID-jeva u istom nivou;
-                // ako nema odgovarajuće putanje, odgovor sadrži null za putanju i broj koraka.
-                const string query = @"
-                    MATCH (start:Ostrvo {nivo: $nivo, id: $pocetak})
-                    MATCH (end:Ostrvo {nivo: $nivo, id: $kraj})
-                    MATCH path = shortestPath((start)-[:POVEZAN_MOSTOM*0..]-(end))
-                    WHERE length(path) <= $maksimalnoKoraka
-                      AND all(node IN nodes(path) WHERE node.nivo = $nivo)
+                // maksimalnoKoraka je već ograničeno na [0, brojOstrva - 1], pa se ubacuje direktno u šablon.
+                string query = $@"
+                    MATCH (start:Ostrvo {{nivo: $nivo, id: $pocetak}})
+                    MATCH (end:Ostrvo {{nivo: $nivo, id: $kraj}})
+                    MATCH path = shortestPath((start)-[:POVEZAN_MOSTOM*0..{maksimalnoKoraka}]-(end))
+                    WHERE all(node IN nodes(path) WHERE node.nivo = $nivo)
                     RETURN [node IN nodes(path) | node.id] AS putanja, length(path) AS koraci";
 
                 var cursor = await tx.RunAsync(query, new
                 {
                     nivo = nazivNivoa,
                     pocetak = pocetakId,
-                    kraj = krajId,
-                    maksimalnoKoraka
+                    kraj = krajId
                 });
 
                 if (!await cursor.FetchAsync())
@@ -220,7 +238,8 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
-            // Neo4j vraća susedstvo; komponente se zatim obilaze u aplikaciji BFS-om.
+            // Neo4j koristi indeks ostrvo_nivo_idx za brz pronalazak čvorova nivoa, a zatim preko
+            // OPTIONAL MATCH vraća susedstvo za svako ostrvo (uključujući i izolovana ostrva bez veza).
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -236,28 +255,49 @@ namespace TerenSimulatorApi.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     int id = cursor.Current["id"].As<int>();
-                    var susedi = cursor.Current["susedi"].As<List<object>>();
-                    susedstva[id] = susedi.Select(Convert.ToInt32).ToHashSet();
+
+                    // collect(DISTINCT neighbor.id) u Neo4j-u može sadržati null kada nema suseda (OPTIONAL MATCH).
+                    var susedi = cursor.Current["susedi"].As<List<object>>()
+                        .Where(s => s is not null)
+                        .Select(s => Convert.ToInt32(s))
+                        .ToHashSet();
+
+                    susedstva[id] = susedi;
                 }
 
-                // BFS formira svaku komponentu jednom; bira se najveća, a ostala ostrva se označavaju kao nepovezana.
+                // Ako u nivou nema ostrva, odmah vraćamo prazne liste bez nepotrebnog obilaska.
+                if (susedstva.Count == 0)
+                {
+                    return new ConnectedComponentsResponse(new List<int>(), new List<int>());
+                }
+
+                // BFS formira svaku povezanu komponentu jednom; sortiranje ključeva daje deterministički redosled.
                 var poseceni = new HashSet<int>();
                 var komponente = new List<List<int>>();
                 foreach (int pocetak in susedstva.Keys.OrderBy(id => id))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (!poseceni.Add(pocetak)) continue;
 
                     var komponenta = new List<int>();
                     var red = new Queue<int>();
                     red.Enqueue(pocetak);
+
                     while (red.Count > 0)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         int trenutni = red.Dequeue();
                         komponenta.Add(trenutni);
-                        foreach (int sused in susedstva[trenutni])
+
+                        // Bezbedan pristup mapi susedstva sprečava KeyNotFoundException ako čvor nije u rečniku.
+                        if (!susedstva.TryGetValue(trenutni, out var susediTrenutnog)) continue;
+
+                        foreach (int sused in susediTrenutnog)
                         {
-                            if (poseceni.Add(sused)) red.Enqueue(sused);
+                            if (poseceni.Add(sused))
+                            {
+                                red.Enqueue(sused);
+                            }
                         }
                     }
 
@@ -265,10 +305,12 @@ namespace TerenSimulatorApi.Services
                     komponente.Add(komponenta);
                 }
 
+                // Najveća komponenta bira se po broju čvorova, a pri istom broju po najmanjem ID-ju prvog čvora.
                 var najvecaKomponenta = komponente
                     .OrderByDescending(komponenta => komponenta.Count)
                     .ThenBy(komponenta => komponenta[0])
                     .FirstOrDefault() ?? new List<int>();
+
                 var idNajveceKomponente = najvecaKomponenta.ToHashSet();
                 var nepovezanaOstrva = susedstva.Keys
                     .Where(id => !idNajveceKomponente.Contains(id))
@@ -283,7 +325,9 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
-            // Stepen je broj relacija ostrva; OPTIONAL MATCH uključuje i izolovana ostrva sa stepenom nula.
+            // Stepen čvora u neusmerenom grafu mostova je ukupan broj relacija POVEZAN_MOSTOM;
+            // indeks ostrvo_nivo_idx ubrzava početni pronalazak čvorova za dati nivo,
+            // a OPTIONAL MATCH čuva i izolovana ostrva (stepen 0) u agregaciji.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -292,10 +336,10 @@ namespace TerenSimulatorApi.Services
                     MATCH (island:Ostrvo {nivo: $nivo})
                     OPTIONAL MATCH (island)-[veza:POVEZAN_MOSTOM]-(neighbor:Ostrvo {nivo: $nivo})
                     WITH island.id AS id, count(veza) AS stepen
-                    WITH max(stepen) AS najvećiStepen,
-                         collect({id: id, stepen: stepen}) AS stepeni
-                    RETURN najvećiStepen AS stepen,
-                           [stavka IN stepeni WHERE stavka.stepen = najvećiStepen | stavka.id] AS ostrva";
+                    WITH max(stepen) AS najveciStepen,
+                        collect({id: id, stepen: stepen}) AS stepeni
+                    RETURN coalesce(najveciStepen, 0) AS stepen,
+                        [stavka IN stepeni WHERE stavka.stepen = najveciStepen | stavka.id] AS ostrva";
 
                 var cursor = await tx.RunAsync(query, new { nivo = nazivNivoa });
                 if (!await cursor.FetchAsync())
@@ -303,11 +347,16 @@ namespace TerenSimulatorApi.Services
                     return new MaximumDegreeResponse(0, new List<int>());
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 int stepen = cursor.Current["stepen"].As<int>();
+
+                // Sortiramo ID-jeve u aplikaciji kako bi rezultat uvek bio deterministički uređen.
                 var ostrva = cursor.Current["ostrva"].As<List<object>>()
-                    .Select(Convert.ToInt32)
+                    .Where(x => x is not null)
+                    .Select(x => Convert.ToInt32(x))
                     .OrderBy(id => id)
                     .ToList();
+
                 return new MaximumDegreeResponse(stepen, ostrva);
             });
         }

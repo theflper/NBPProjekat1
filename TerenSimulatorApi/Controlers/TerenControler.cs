@@ -58,7 +58,8 @@ namespace TerenSimulatorApi.Controllers
             byte[] bajtNiz = request.ToByteArray();
             var teren = new Teren(request.Sirina, request.Visina, bajtNiz);
             
-            // OBAVEZNO pozivamo analizu i za snimanje u baze!
+            // OBAVEZNO pozivamo analizu i za snimanje u baze 
+            // da bi imali ažurirane podatke o ostrvima i vezama!
             teren.DetektujOstrva();
             var veze = teren.PronadjiVezeMostova();
 
