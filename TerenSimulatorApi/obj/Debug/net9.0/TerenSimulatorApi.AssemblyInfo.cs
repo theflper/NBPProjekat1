@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TerenSimulatorApi")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8621f4b232cad25028740239c61794f837eec5d7")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+a51fd95f46932bf21c119d9a9ec104014e3e905e")]
 [assembly: System.Reflection.AssemblyProductAttribute("TerenSimulatorApi")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TerenSimulatorApi")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

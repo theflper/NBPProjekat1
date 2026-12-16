@@ -25,8 +25,9 @@ namespace TerenSimulatorApi.Models
     /// <summary>The largest connected component and islands outside it.</summary>
     public sealed record ConnectedComponentsResponse(
         List<int> LargestComponent,
-        List<int> DisconnectedIslands);
-
+        List<int> DisconnectedIslands,
+        List<List<int>> OtherComponents
+        );
     /// <summary>Island IDs with the highest bridge degree in one saved level.</summary>
     public sealed record MaximumDegreeResponse(
         int Degree,

@@ -891,8 +891,32 @@ function pronadjiKomponente() {
     prikaziRezultatAnalize(
         "componentsResult",
         `/api/teren/analiza/${nivoZaAnalizu()}/komponente`,
-        data => `Najveća povezana komponenta (${data.largestComponent.length}): ${data.largestComponent.join(", ")}\n` +
-            `Ostrva van nje (${data.disconnectedIslands.length}): ${data.disconnectedIslands.length ? data.disconnectedIslands.join(", ") : "nema"}`
+        data => {
+            console.log("Odgovor /komponente:", data);
+
+            const najveca = Array.isArray(data.largestComponent) ? data.largestComponent : [];
+            if (najveca.length === 0) {
+                return "Nema ostrva u izabranom nivou.";
+            }
+
+            /** @type {number[][]} */
+            const ostale = Array.isArray(data.otherComponents)
+                ? data.otherComponents.filter(Array.isArray)
+                : [];
+
+            let tekst = `Najveća povezana komponenta (${najveca.length}): [${najveca.join(", ")}]`;
+
+            if (ostale.length > 0) {
+                const redovi = ostale.map(
+                    (komp, i) => `${i + 1}. (${komp.length}): [${komp.join(", ")}]`
+                );
+                tekst += `\nOstale komponente:\n${redovi.join("\n")}`;
+            } else {
+                tekst += "\nOstale komponente: nema";
+            }
+
+            return tekst;
+        }
     );
 }
 

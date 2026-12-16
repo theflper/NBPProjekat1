@@ -6,7 +6,6 @@ namespace TerenSimulatorApi.Services
     public sealed class Neo4jService : INeo4jService
     {
         private readonly IDriver _driver;
-
         public Neo4jService(IConfiguration config)
         {
             // Povezivanje se konfiguriše kroz Neo4j:Uri, Neo4j:User i Neo4j:Password.
@@ -240,86 +239,156 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
-            // Neo4j koristi indeks ostrvo_nivo_idx za brz pronalazak čvorova nivoa, a zatim preko
-            // OPTIONAL MATCH vraća susedstvo za svako ostrvo (uključujući i izolovana ostrva bez veza).
+            /*
+            * ALTERNATIVNI / PRETHODNI PRISTUP (PUNI CYPHER UPIT U JEDNOM PROLAZU):
+            * MATCH (n:Ostrvo {nivo: $nivo})
+            * MATCH (n)-[:POVEZAN_MOSTOM*0..]-(m:Ostrvo {nivo: $nivo})
+            * WITH n.id AS nodeId, collect(DISTINCT m.id) AS reachableIds
+            * WITH nodeId, reduce(minId = reachableIds[0], x IN reachableIds |
+            *     CASE WHEN x < minId THEN x ELSE minId END) AS compRoot
+            * WITH compRoot, collect(DISTINCT nodeId) AS componentNodes
+            * WITH collect({root: compRoot, nodes: componentNodes}) AS components
+            * WITH components,
+            *      [c IN components | size(c.nodes)] AS sizes
+            * WITH components,
+            *      CASE WHEN size(sizes) = 0 THEN 0
+            *           ELSE reduce(maxS = sizes[0], s IN sizes | CASE WHEN s > maxS THEN s ELSE maxS END)
+            *      END AS maxSize
+            * WITH components, maxSize,
+            *      [c IN components WHERE size(c.nodes) = maxSize] AS largestCandidates
+            * WITH components,
+            *      CASE WHEN size(largestCandidates) = 0 THEN []
+            *           ELSE reduce(best = largestCandidates[0], cand IN largestCandidates |
+            *               CASE WHEN cand.root < best.root THEN cand ELSE best END).nodes
+            *      END AS largestComponent,
+            *      [c IN components | c.nodes] AS allComponents
+            * RETURN largestComponent AS najvecaKomponenta,
+            *        [x IN reduce(all = [], lst IN allComponents | all + lst)
+            *         WHERE NOT x IN largestComponent] AS nepovezanaOstrva
+            *
+            * HIBRIDNI PRISTUP (TRENUTNO AKTIVAN):
+            * Prvim Cypher upitom odvajamo čvorove stepena 0 u set za van, a zatim za preostale
+            * čvorove pokrećemo Cypher upit dostižnosti (*0..) od neobiđenog čvora, čuvamo
+            * trenutnu najveću komponentu, a ostale vraćamo kao zasebne komponente sortirane
+            * opadajuće po broju ostrva.
+            */
+
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                const string query = @"
-                    MATCH (island:Ostrvo {nivo: $nivo})
-                    OPTIONAL MATCH (island)-[:POVEZAN_MOSTOM]-(neighbor:Ostrvo {nivo: $nivo})
-                    RETURN island.id AS id, collect(DISTINCT neighbor.id) AS susedi";
 
-                var cursor = await tx.RunAsync(query, new { nivo = nazivNivoa });
-                var susedstva = new Dictionary<int, HashSet<int>>();
-                while (await cursor.FetchAsync())
+                // 1. Prvi Cypher upit (koristi ostrvo_nivo_idx): izdvaja ostrva stepena 0 i ostrva sa vezama.
+                const string initQuery = @"
+                    MATCH (o:Ostrvo {nivo: $nivo})
+                    OPTIONAL MATCH (o)-[r:POVEZAN_MOSTOM]-(:Ostrvo {nivo: $nivo})
+                    WITH o.id AS id, count(r) AS deg
+                    RETURN [x IN collect({id: id, deg: deg}) WHERE x.deg = 0 | x.id] AS izolovana,
+                        [x IN collect({id: id, deg: deg}) WHERE x.deg > 0 | x.id] AS povezana";
+
+                var initCursor = await tx.RunAsync(initQuery, new { nivo = nazivNivoa });
+                if (!await initCursor.FetchAsync())
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int id = cursor.Current["id"].As<int>();
-
-                    // collect(DISTINCT neighbor.id) u Neo4j-u može sadržati null kada nema suseda (OPTIONAL MATCH).
-                    var susedi = cursor.Current["susedi"].As<List<object>>()
-                        .Where(s => s is not null)
-                        .Select(s => Convert.ToInt32(s))
-                        .ToHashSet();
-
-                    susedstva[id] = susedi;
+                    return new ConnectedComponentsResponse(
+                        new List<int>(),
+                        new List<int>(),
+                        new List<List<int>>());
                 }
 
-                // Ako u nivou nema ostrva, odmah vraćamo prazne liste bez nepotrebnog obilaska.
-                if (susedstva.Count == 0)
-                {
-                    return new ConnectedComponentsResponse(new List<int>(), new List<int>());
-                }
-
-                // BFS formira svaku povezanu komponentu jednom; sortiranje ključeva daje deterministički redosled.
-                var poseceni = new HashSet<int>();
-                var komponente = new List<List<int>>();
-                foreach (int pocetak in susedstva.Keys.OrderBy(id => id))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!poseceni.Add(pocetak)) continue;
-
-                    var komponenta = new List<int>();
-                    var red = new Queue<int>();
-                    red.Enqueue(pocetak);
-
-                    while (red.Count > 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        int trenutni = red.Dequeue();
-                        komponenta.Add(trenutni);
-
-                        // Bezbedan pristup mapi susedstva sprečava KeyNotFoundException ako čvor nije u rečniku.
-                        if (!susedstva.TryGetValue(trenutni, out var susediTrenutnog)) continue;
-
-                        foreach (int sused in susediTrenutnog)
-                        {
-                            if (poseceni.Add(sused))
-                            {
-                                red.Enqueue(sused);
-                            }
-                        }
-                    }
-
-                    komponenta.Sort();
-                    komponente.Add(komponenta);
-                }
-
-                // Najveća komponenta bira se po broju čvorova, a pri istom broju po najmanjem ID-ju prvog čvora.
-                var najvecaKomponenta = komponente
-                    .OrderByDescending(komponenta => komponenta.Count)
-                    .ThenBy(komponenta => komponenta[0])
-                    .FirstOrDefault() ?? new List<int>();
-
-                var idNajveceKomponente = najvecaKomponenta.ToHashSet();
-                var nepovezanaOstrva = susedstva.Keys
-                    .Where(id => !idNajveceKomponente.Contains(id))
+                // Ostrva stepena 0 odmah idu u set za van (svako kao komponenta veličine 1).
+                var izolovana = (initCursor.Current["izolovana"].As<List<object>?>() ?? new List<object>())
+                    .Where(x => x is not null)
+                    .Select(x => Convert.ToInt32(x))
                     .OrderBy(id => id)
                     .ToList();
 
-                return new ConnectedComponentsResponse(najvecaKomponenta, nepovezanaOstrva);
+                // Preostala ostrva (stepen >= 1) koja obilazimo preko Cypher dostižnosti.
+                var preostala = (initCursor.Current["povezana"].As<List<object>?>() ?? new List<object>())
+                    .Where(x => x is not null)
+                    .Select(x => Convert.ToInt32(x))
+                    .OrderBy(id => id)
+                    .ToHashSet();
+
+                List<int>? trenutnaNajveca = null;
+                var ostaleKomponente = new List<List<int>>();
+
+                foreach (int isoId in izolovana)
+                {
+                    ostaleKomponente.Add(new List<int> { isoId });
+                }
+
+                // 2. Cypher upit dostižnosti (koristi ostrvo_nivo_id_idx i ostrvo_nivo_idx):
+                //    nalazi sva ostrva dostižna iz zadatog početnog čvora $startId.
+                const string reachQuery = @"
+                    MATCH (start:Ostrvo {nivo: $nivo, id: $startId})
+                    MATCH (start)-[:POVEZAN_MOSTOM*0..]-(reach:Ostrvo {nivo: $nivo})
+                    RETURN DISTINCT reach.id AS id
+                    ORDER BY id";
+
+                while (preostala.Count > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    int startId = preostala.Min();
+
+                    var reachCursor = await tx.RunAsync(reachQuery, new { nivo = nazivNivoa, startId });
+                    var komponenta = new List<int>();
+                    while (await reachCursor.FetchAsync())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        komponenta.Add(reachCursor.Current["id"].As<int>());
+                    }
+
+                    komponenta.Sort();
+
+                    foreach (int nodeId in komponenta)
+                    {
+                        preostala.Remove(nodeId);
+                    }
+
+                    // Ako je pronađena nova najveća komponenta, prethodna najveća prelazi u ostale.
+                    if (trenutnaNajveca is null)
+                    {
+                        trenutnaNajveca = komponenta;
+                    }
+                    else if (komponenta.Count > trenutnaNajveca.Count ||
+                            (komponenta.Count == trenutnaNajveca.Count && komponenta[0] < trenutnaNajveca[0]))
+                    {
+                        ostaleKomponente.Add(trenutnaNajveca);
+                        trenutnaNajveca = komponenta;
+                    }
+                    else
+                    {
+                        ostaleKomponente.Add(komponenta);
+                    }
+                }
+
+                // Ako nijedno ostrvo nema mostove, prvo izolovano ostrvo (veličine 1) postaje najveća komponenta.
+                if (trenutnaNajveca is null)
+                {
+                    if (ostaleKomponente.Count > 0)
+                    {
+                        trenutnaNajveca = ostaleKomponente[0];
+                        ostaleKomponente.RemoveAt(0);
+                    }
+                    else
+                    {
+                        trenutnaNajveca = new List<int>();
+                    }
+                }
+
+                // Ostale komponente sortiramo opadajuće po broju ostrva (pa po najmanjem ID-ju unutar komponente).
+                var sortiraneOstale = ostaleKomponente
+                    .OrderByDescending(k => k.Count)
+                    .ThenBy(k => k[0])
+                    .ToList();
+
+                var svaOstrvaVanNajvece = sortiraneOstale
+                    .SelectMany(k => k)
+                    .OrderBy(id => id)
+                    .ToList();
+
+                return new ConnectedComponentsResponse(trenutnaNajveca, svaOstrvaVanNajvece, sortiraneOstale);
             });
         }
 
