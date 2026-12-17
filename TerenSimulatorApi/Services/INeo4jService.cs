@@ -3,6 +3,7 @@ using TerenSimulatorApi.Models;
 Dodati su indeksi u bazi Neo4J radi optimizacije upita sa:
 CREATE INDEX ostrvo_nivo_idx IF NOT EXISTS FOR (o:Ostrvo) ON (o.nivo);
 CREATE INDEX ostrvo_nivo_id_idx IF NOT EXISTS FOR (o:Ostrvo) ON (o.nivo, o.id);
+oni ubrzavaju kod jer je pretraga uvek po nivou a često i po id-ju ostrva.
 */
 namespace TerenSimulatorApi.Services
 {

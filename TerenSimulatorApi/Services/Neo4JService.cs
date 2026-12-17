@@ -89,7 +89,8 @@ namespace TerenSimulatorApi.Services
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
-                // 1. Brza provera broja čvorova i postojanja izolovanog ostrva (stepen 0).
+                // Brza provera broja čvorova i postojanja izolovanog ostrva (stepen 0)
+                // ako postoji sigurno ne postoji Hamiltonov put 
                 const string checkQuery = @"
                     MATCH (o:Ostrvo {nivo: $nivo})
                     OPTIONAL MATCH (o)-[r:POVEZAN_MOSTOM]-(:Ostrvo {nivo: $nivo})
@@ -114,13 +115,17 @@ namespace TerenSimulatorApi.Services
                 if (totalNodes == 1) return new List<int> { nodeIds[0] };
                 if (hasIsolated) return new List<int>();
 
-                // 2. Tražimo putanju dužine totalNodes - 1 i odbacujemo svaku gde se čvor ponovi.
+                // Tražimo putanju dužine totalNodes - 1 i odbacujemo svaku gde se čvor ponovi.
                 int targetLength = totalNodes - 1;
                 string pathQuery = $@"
+                    //nadji putanje dužine targetLength što je definisano sa POVEZAN_MOSTOM*{targetLength}..{targetLength}
+                    //range je podešen sa {targetLength}..{targetLength} što znači da tražimo tačno targetLength relacija u putanji
                     MATCH path = (start:Ostrvo {{nivo: $nivo}})-[:POVEZAN_MOSTOM*{targetLength}..{targetLength}]-(end:Ostrvo {{nivo: $nivo}})
                     WHERE all(node IN nodes(path) WHERE node.nivo = $nivo)
                     WITH [nd IN nodes(path) | nd.id] AS ids
                     WHERE size(ids) = {totalNodes}
+                    // Ključna provera da u putanji nema duplikata 
+                    // tj. ne postoji par indeksa i i j gde su oni razliciti a ids[i] == ids[j]
                     AND all(i IN range(0, size(ids) - 1) WHERE
                             none(j IN range(0, size(ids) - 1) WHERE i <> j AND ids[i] = ids[j]))
                     RETURN ids AS putanja
@@ -143,6 +148,7 @@ namespace TerenSimulatorApi.Services
             int limit,
             CancellationToken cancellationToken)
         {
+            //limit je podešen na 10 u script.js
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
@@ -163,14 +169,21 @@ namespace TerenSimulatorApi.Services
                     MATCH path = (start:Ostrvo {{nivo: $nivo}})-[:POVEZAN_MOSTOM*{duzina}..{duzina}]-(start)
                     WITH nodes(path) AS pathNodes
                     WHERE all(node IN pathNodes WHERE node.nivo = $nivo)
+                    //odseci poslednji cvor jer je isti kao prvi cvor pa je provera kraca
                     WITH pathNodes[0..-1] AS cycleNodes
                     WITH cycleNodes,
+                    //reduce funkcija napravi praznu listu i dodaj cvor ako vec nije u listi
+                    //na kraju proveri duzinu liste da li je duzina kao ciklus
                         reduce(ids = [], node IN cycleNodes |
                             CASE WHEN node.id IN ids THEN ids ELSE ids + node.id END) AS uniqueIds
                     WHERE size(uniqueIds) = $duzina
+                    //ostaje samo ciklus koji kreće sa čvorom sa najmanjim id-em
                     AND cycleNodes[0].id = reduce(minId = uniqueIds[0], id IN uniqueIds |
                         CASE WHEN id < minId THEN id ELSE minId END)
+                    //da se ne bi pamtila 2 pamti se samo onaj gde je drugi cvor sa manjim od-em
+                    //primer ciklus je 1-2-4 i 1-4-2 pa se pamti samo 1-2-4 jer je 2 < 4
                     AND cycleNodes[1].id < cycleNodes[size(cycleNodes) - 1].id
+                    //svaki ciklus je jedna lista ID-jeva ostrva, a LIMIT ograničava broj vraćenih ciklusa
                     RETURN [node IN cycleNodes | node.id] AS ciklus
                     LIMIT $limit";
 
@@ -212,6 +225,8 @@ namespace TerenSimulatorApi.Services
                     MATCH (start:Ostrvo {{nivo: $nivo, id: $pocetak}})
                     MATCH (end:Ostrvo {{nivo: $nivo, id: $kraj}})
                     MATCH path = shortestPath((start)-[:POVEZAN_MOSTOM*0..{maksimalnoKoraka}]-(end))
+                    // ovde je prostija provera jer se gledaju cvorovi u putanji 
+                    // a ne lista ID-eva kao za Hamiltonov put ili cikluse
                     WHERE all(node IN nodes(path) WHERE node.nivo = $nivo)
                     RETURN [node IN nodes(path) | node.id] AS putanja, length(path) AS koraci";
 
@@ -278,7 +293,7 @@ namespace TerenSimulatorApi.Services
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // 1. Prvi Cypher upit (koristi ostrvo_nivo_idx): izdvaja ostrva stepena 0 i ostrva sa vezama.
+                // Prvi Cypher upit izdvaja ostrva stepena 0 i ostrva sa vezama kao 2 liste.
                 const string initQuery = @"
                     MATCH (o:Ostrvo {nivo: $nivo})
                     OPTIONAL MATCH (o)-[r:POVEZAN_MOSTOM]-(:Ostrvo {nivo: $nivo})
@@ -317,14 +332,15 @@ namespace TerenSimulatorApi.Services
                     ostaleKomponente.Add(new List<int> { isoId });
                 }
 
-                // 2. Cypher upit dostižnosti (koristi ostrvo_nivo_id_idx i ostrvo_nivo_idx):
-                //    nalazi sva ostrva dostižna iz zadatog početnog čvora $startId.
+                // Cypher upit dostižnosti koji oriverava do kojih sve ostrva možemo da dođemo počevši od nekog čvora:
+                // nalazi sva ostrva dostižna iz zadatog početnog čvora $startId.
                 const string reachQuery = @"
                     MATCH (start:Ostrvo {nivo: $nivo, id: $startId})
                     MATCH (start)-[:POVEZAN_MOSTOM*0..]-(reach:Ostrvo {nivo: $nivo})
                     RETURN DISTINCT reach.id AS id
                     ORDER BY id";
-
+                //Dok ne obiđemo sva ostrva koja imaju veze
+                //pokrećemo Cypher upit dostižnosti od neobiđenog čvora
                 while (preostala.Count > 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -362,7 +378,6 @@ namespace TerenSimulatorApi.Services
                         ostaleKomponente.Add(komponenta);
                     }
                 }
-
                 // Ako nijedno ostrvo nema mostove, prvo izolovano ostrvo (veličine 1) postaje najveća komponenta.
                 if (trenutnaNajveca is null)
                 {
@@ -396,39 +411,59 @@ namespace TerenSimulatorApi.Services
             string nazivNivoa,
             CancellationToken cancellationToken)
         {
-            // Stepen čvora u neusmerenom grafu mostova je ukupan broj relacija POVEZAN_MOSTOM;
-            // indeks ostrvo_nivo_idx ubrzava početni pronalazak čvorova za dati nivo,
-            // a OPTIONAL MATCH čuva i izolovana ostrva (stepen 0) u agregaciji.
+            // Koristimo MATCH na relaciju POVEZAN_MOSTOM: ako nijedno ostrvo nema vezu,
+            // maksimalni stepen je 0, pa sva ostrva u nivou imaju stepen 0.
             using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
             return await session.ExecuteReadAsync(async tx =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
                 const string query = @"
-                    MATCH (island:Ostrvo {nivo: $nivo})
-                    OPTIONAL MATCH (island)-[veza:POVEZAN_MOSTOM]-(neighbor:Ostrvo {nivo: $nivo})
+                    MATCH (island:Ostrvo {nivo: $nivo})-[veza:POVEZAN_MOSTOM]-(neighbor:Ostrvo {nivo: $nivo})
                     WITH island.id AS id, count(veza) AS stepen
                     WITH max(stepen) AS najveciStepen,
                         collect({id: id, stepen: stepen}) AS stepeni
-                    RETURN coalesce(najveciStepen, 0) AS stepen,
+                    RETURN najveciStepen AS stepen,
                         [stavka IN stepeni WHERE stavka.stepen = najveciStepen | stavka.id] AS ostrva";
 
                 var cursor = await tx.RunAsync(query, new { nivo = nazivNivoa });
-                if (!await cursor.FetchAsync())
+                if (await cursor.FetchAsync())
                 {
-                    return new MaximumDegreeResponse(0, new List<int>());
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var stepenVal = cursor.Current["stepen"];
+                    var ostrvaVal = cursor.Current["ostrva"];
+
+                    if (stepenVal is not null)
+                    {
+                        int stepen = Convert.ToInt32(stepenVal);
+                        if (stepen > 0)
+                        {
+                            var ostrva = (ostrvaVal as IEnumerable<object> ?? Array.Empty<object>())
+                                .Where(x => x is not null)
+                                .Select(x => Convert.ToInt32(x))
+                                .OrderBy(id => id)
+                                .ToList();
+
+                            return new MaximumDegreeResponse(stepen, ostrva);
+                        }
+                    }
                 }
 
+                // Nijedna veza nije pronađena u nivou: najveći stepen je 0, a sva ostrva nivoa imaju stepen 0.
                 cancellationToken.ThrowIfCancellationRequested();
-                int stepen = cursor.Current["stepen"].As<int>();
+                var allIslandsCursor = await tx.RunAsync(
+                    "MATCH (o:Ostrvo {nivo: $nivo}) RETURN o.id AS id ORDER BY id",
+                    new { nivo = nazivNivoa });
 
-                // Sortiramo ID-jeve u aplikaciji kako bi rezultat uvek bio deterministički uređen.
-                var ostrva = cursor.Current["ostrva"].As<List<object>>()
-                    .Where(x => x is not null)
-                    .Select(x => Convert.ToInt32(x))
-                    .OrderBy(id => id)
-                    .ToList();
+                var svaOstrva = new List<int>();
+                while (await allIslandsCursor.FetchAsync())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    svaOstrva.Add(Convert.ToInt32(allIslandsCursor.Current["id"]));
+                }
 
-                return new MaximumDegreeResponse(stepen, ostrva);
+                return new MaximumDegreeResponse(0, svaOstrva);
             });
         }
     }
