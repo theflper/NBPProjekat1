@@ -4,23 +4,171 @@
     <meta charset="UTF-8">
     <title>Teren Simulator - Web</title>
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: grid; grid-template-columns: minmax(320px, 500px) minmax(280px, 320px) minmax(300px, 360px); align-items: start; gap: 20px; padding: 20px; background: #f4f4f9; }
-        #terrainWorkspace { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-        #canvasContainer { width: 100%; aspect-ratio: 1; border: 2px solid #333; background: white; }
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 16px;
+            background: #f4f4f9;
+            display: grid;
+            grid-template-columns: 230px minmax(460px, 1.45fr) 250px 300px;
+            align-items: start;
+            gap: 16px;
+        }
+        .col-card {
+            background: #fff;
+            border: 1px solid #d5d9e0;
+            border-radius: 6px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 0;
+        }
+        #terrainWorkspace {
+            min-width: 0;
+            background: #fff;
+            border: 1px solid #d5d9e0;
+            border-radius: 6px;
+            padding: 12px;
+        }
+        #canvasContainer {
+            width: 100%;
+            max-width: 720px;
+            aspect-ratio: 1;
+            margin: 0 auto;
+            border: 2px solid #333;
+            background: white;
+        }
         canvas { display: block; width: 100%; height: 100%; cursor: pointer; }
-        .panel { display: flex; flex-direction: column; gap: 8px; width: auto; }
-        button { padding: 9px; font-weight: bold; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
+        button {
+            padding: 9px;
+            font-weight: bold;
+            cursor: pointer;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+        }
         button:hover { background: #0056b3; }
         button.secondary { background: #6c757d; }
         button.secondary:hover { background: #5a6268; }
-        input { padding: 7px; }
+        input { padding: 7px; width: 100%; }
         .row { display: flex; gap: 8px; }
-        .row > * { flex: 1; }
+        .row > * { flex: 1; min-width: 0; }
+        .panel h2, .panel h3, .col-card h3, .analysis-tools h3, .analysis-tools h4 { margin: 0; }
+        .divider { width: 100%; border: 0; border-top: 1px solid #e0e4ea; margin: 2px 0; }
+
+        #recentPartsTitle { margin: 0 0 6px; font-size: 15px; }
+        #recentPartsList {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+        .recent-part {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            padding: 5px;
+            background: #fff;
+            color: #222;
+            border: 1px solid #aaa;
+            font-weight: normal;
+        }
+        .recent-part:hover { background: #e4efff; color: #111; }
+        .recent-part span {
+            width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 11px;
+        }
+        .recent-part canvas { height: auto; cursor: grab; }
+        #recentPartsMessage, #partSearchMessage, #backupMessage { margin: 4px 0 0; color: #555; font-size: 12px; }
+
+        #partSearchResults {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 240px;
+            overflow-y: auto;
+            padding: 4px 0;
+        }
+        .part-search-result {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px;
+            border: 1px solid #aaa;
+            border-radius: 4px;
+            background: white;
+            color: #222;
+            font-size: 12px;
+            font-weight: normal;
+            cursor: grab;
+            text-align: left;
+        }
+        .part-search-result:hover { background: #e4efff; }
+        .parts-link {
+            text-align: center;
+            padding: 9px;
+            background: #198754;
+            color: white;
+            text-decoration: none;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+        .parts-link:hover { background: #146c43; }
+
+        #levelBackups { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+        .backup-item {
+            position: relative;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+            padding: 6px;
+            border: 1px solid #bbb;
+            border-radius: 4px;
+            background: white;
+        }
+        .backup-name { flex: 1; min-width: 0; }
+        .backup-preview { position: relative; flex: none; }
+        .backup-preview-button { min-width: 36px; padding: 6px; background: #6c757d; }
+        .backup-preview-popup {
+            display: none;
+            position: absolute;
+            z-index: 5;
+            top: 0;
+            right: 42px;
+            width: max-content;
+            max-width: 240px;
+            padding: 8px;
+            border: 1px solid #555;
+            border-radius: 4px;
+            background: white;
+            box-shadow: 0 2px 8px #0004;
+        }
+        .backup-preview:hover .backup-preview-popup,
+        .backup-preview:focus-within .backup-preview-popup { display: block; }
+        .backup-preview-popup p { margin: 0 0 6px; font-size: 12px; }
+        .backup-preview-popup canvas { max-width: 220px; max-height: 220px; }
+        .backup-save-copy { flex: none; padding: 7px; background: #198754; }
+        .backup-discard { flex: none; padding: 7px; background: #b02a37; }
+        .backup-discard:hover { background: #842029; }
+        .backup-source, .backup-status { flex-basis: 100%; margin: 0; color: #555; font-size: 12px; }
+        .backup-name-status { color: #a15c00; }
+        .backup-name-status:empty { display: none; }
+
+        .analysis-tools h3 { font-size: 18px; }
+        .analysis-tools h4 { margin: 8px 0 4px; font-size: 15px; }
+        .analysis-tools output { display: block; white-space: pre-line; overflow-wrap: anywhere; color: #333; font-size: 13px; }
+
         #openLevelDialog { width: min(440px, calc(100vw - 40px)); border: 1px solid #999; padding: 0; }
         #openLevelDialog::backdrop { background: rgb(0 0 0 / 45%); }
         .dialog-content { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
         .dialog-content h2 { margin: 0; font-size: 20px; }
-        #levelSearch { box-sizing: border-box; width: 100%; }
         #levelList { max-height: 320px; overflow-y: auto; border: 1px solid #bbb; }
         .level-option { display: block; width: 100%; border-radius: 0; text-align: left; background: white; color: #222; font-weight: normal; }
         .level-option:hover, .level-option[aria-selected="true"] { background: #e4efff; color: #111; }
@@ -28,93 +176,30 @@
         .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
         .dialog-actions #deleteSelectedLevel { margin-right: auto; background: #b02a37; }
         .dialog-actions #deleteSelectedLevel:hover { background: #842029; }
-        #levelBackups { display: flex; flex-direction: column; gap: 8px; }
-        .backup-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border: 1px solid #bbb; border-radius: 4px; background: white; }
-        .backup-name { box-sizing: border-box; flex: 1; min-width: 0; }
-        .backup-preview { position: relative; flex: none; }
-        .backup-preview-button { min-width: 36px; padding: 6px; background: #6c757d; }
-        .backup-preview-popup { display: none; position: absolute; z-index: 5; top: 0; right: 42px; width: max-content; max-width: 240px; padding: 8px; border: 1px solid #555; border-radius: 4px; background: white; box-shadow: 0 2px 8px #0004; }
-        .backup-preview:hover .backup-preview-popup, .backup-preview:focus-within .backup-preview-popup { display: block; }
-        .backup-preview-popup p { margin: 0 0 6px; font-size: 12px; }
-        .backup-preview-popup canvas { max-width: 220px; max-height: 220px; }
-        .backup-save-copy { flex: none; padding: 7px; background: #198754; }
-        .backup-discard { flex: none; padding: 7px; background: #b02a37; }
-        .backup-discard:hover { background: #842029; }
-        .backup-source { flex-basis: 100%; color: #555; font-size: 12px; }
-        .backup-status { flex-basis: 100%; margin: 0; color: #555; font-size: 12px; }
-        .backup-name-status { color: #a15c00; }
-        .backup-name-status:empty { display: none; }
-        #backupMessage { margin: 0; color: #555; font-size: 13px; }
-        .analysis-tools { border-left: 1px solid #bbb; margin: 0; padding-left: 16px; }
-        .analysis-tools h3 { margin: 4px 0; font-size: 18px; }
-        .analysis-tools h4 { margin: 12px 0 4px; font-size: 15px; }
-        .analysis-tools output { display: block; white-space: pre-line; overflow-wrap: anywhere; color: #333; }
-        #partSearchResults { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; }
-        .part-search-result { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; gap: 5px; padding: 6px; border: 1px solid #aaa; border-radius: 4px; background: white; color: #222; font-size: 12px; cursor: grab; }
-        .part-search-result:hover { background: #e4efff; }
-        .part-search-result canvas { display: block; }
-        #partSearchMessage { min-height: 1.2em; margin: 0; color: #555; }
-        #recentPartsList { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding: 2px 0 8px; }
-        .recent-part { box-sizing: border-box; display: flex; flex: 0 0 88px; width: 88px; min-width: 88px; flex-direction: column; align-items: center; gap: 4px; padding: 5px; background: #fff; color: #222; border: 1px solid #aaa; }
-        .recent-part:hover { background: #e4efff; color: #111; }
-        .recent-part span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-        .recent-part canvas { flex: none; height: auto; cursor: grab; }
-        #recentPartsTitle { margin: 0; font-size: 15px; }
-        #recentPartsMessage { margin: 0; color: #555; }
-        .parts-link { text-align: center; padding: 9px; background: #198754; color: white; text-decoration: none; border-radius: 4px; font-weight: bold; }
-        .parts-link:hover { background: #146c43; }
-        @media (max-width: 1000px) {
-            body { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr); }
-            #terrainWorkspace { grid-column: 1; grid-row: 1 / span 2; }
-            .panel, .analysis-tools { grid-column: 2; }
-            .analysis-tools { border-left: 0; border-top: 1px solid #bbb; padding: 12px 0 0; }
+
+        @media (max-width: 1360px) {
+            body { grid-template-columns: 220px minmax(380px, 1fr) 250px; }
+            .analysis-tools { grid-column: 1 / -1; }
         }
-        @media (max-width: 760px) {
-            body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-            #terrainWorkspace, .panel, .analysis-tools { grid-column: 1; grid-row: auto; }
-            #canvasContainer { width: min(100%, 500px); justify-self: center; }
+        @media (max-width: 960px) {
+            body { grid-template-columns: minmax(0, 1fr); }
+            .analysis-tools { grid-column: auto; }
         }
     </style>
 </head>
 <body>
-    <div id="terrainWorkspace">
+    <aside class="col-card" aria-label="Istorija i delovi">
+        <div class="row">
+            <button onclick="izvrsiUndo()" class="secondary" title="Ctrl+Z">Undo</button>
+            <button onclick="izvrsiRedo()" class="secondary" title="Ctrl+Y">Redo</button>
+        </div>
+        <hr class="divider">
         <section aria-labelledby="recentPartsTitle">
             <h3 id="recentPartsTitle">Poslednjih 5 korišćenih delova</h3>
             <div id="recentPartsList"></div>
             <p id="recentPartsMessage" aria-live="polite"></p>
         </section>
-        <div id="canvasContainer">
-            <canvas id="terenCanvas" width="500" height="500"></canvas>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>Kontrole Terena</h2>
-        <div class="row">
-            <label>Širina (M): <input type="number" id="inputM" value="8" min="7" max="25"></label>
-            <label>Visina (N): <input type="number" id="inputN" value="8" min="7" max="25"></label>
-        </div>
-        <button onclick="inicijalizujGrid()">Kreiraj novi grid</button>
-        <hr>
-        <label>Naziv nivoa: <input type="text" id="nazivNivoa" value="Nivo1"></label>
-        
-        <div class="row">
-            <button onclick="snimiNivo()" title="Ctrl+S">Save</button>
-            <button onclick="snimiNivoAs()" class="secondary" title="Ctrl+Shift+S">Save As</button>
-        </div>
-        
-        <button onclick="otvoriDijalogNivoa()" class="secondary" title="Ctrl+O">Open (Učitaj)</button>
-
-        <section aria-labelledby="backupTitle">
-            <h3 id="backupTitle">Rezervne kopije nivoa</h3>
-            <div id="levelBackups"></div>
-            <p id="backupMessage" aria-live="polite">Učitavanje rezervnih kopija...</p>
-        </section>
-        
-        <div class="row">
-            <button onclick="izvrsiUndo()" class="secondary" title="Ctrl+Z">Undo</button>
-            <button onclick="izvrsiRedo()" class="secondary" title="Ctrl+Y">Redo</button>
-        </div>
+        <hr class="divider">
         <section aria-labelledby="partSearchTitle">
             <h3 id="partSearchTitle">Pretraži delove</h3>
             <input id="partSearch" type="search" placeholder="Pretraži delove po nazivu" aria-label="Pretraži delove po nazivu">
@@ -122,41 +207,70 @@
             <div id="partSearchResults"></div>
             <a class="parts-link" href="delovi.html" target="_blank" rel="noopener">Dodaj novi deo</a>
         </section>
+    </aside>
+
+    <div id="terrainWorkspace">
+        <div id="canvasContainer">
+            <canvas id="terenCanvas" width="720" height="720"></canvas>
+        </div>
     </div>
 
-    <section class="analysis-tools" aria-labelledby="graphAnalysisTitle">
-            <h3 id="graphAnalysisTitle">Analiza grafa</h3>
-            <button onclick="analizirajNivo()" style="background:#28a745; margin-top: 10px;">Pokreni Hamilton analizu</button>
-            <div id="rezultat" style="margin-top: 10px; font-weight: bold; color: #333; word-break: break-all;"></div>
+    <div class="panel col-card">
+        <h2>Kontrole Terena</h2>
+        <div class="row">
+            <label>Širina (M): <input type="number" id="inputM" value="8" min="7" max="20"></label>
+            <label>Visina (N): <input type="number" id="inputN" value="8" min="7" max="20"></label>
+        </div>
+        <button onclick="inicijalizujGrid()">Kreiraj novi grid</button>
+        <hr class="divider">
+        <h3>Čuvanje i učitavanje</h3>
+        <label>Naziv nivoa: <input type="text" id="nazivNivoa" value="Nivo1"></label>
+        <div class="row">
+            <button onclick="snimiNivo()" title="Ctrl+S">Save</button>
+            <button onclick="snimiNivoAs()" class="secondary" title="Ctrl+Shift+S">Save As</button>
+        </div>
+        <button onclick="otvoriDijalogNivoa()" class="secondary" title="Ctrl+O">Open (Učitaj)</button>
 
-            <h4>Ciklusi</h4>
-            <label>Dužina ciklusa (broj veza):
-                <input id="cycleLength" type="number" min="3" max="3" value="3">
+        <section aria-labelledby="backupTitle">
+            <h3 id="backupTitle">Rezervne kopije nivoa</h3>
+            <div id="levelBackups"></div>
+            <p id="backupMessage" aria-live="polite">Učitavanje rezervnih kopija...</p>
+        </section>
+    </div>
+
+    <section class="analysis-tools col-card" aria-labelledby="graphAnalysisTitle">
+        <h3 id="graphAnalysisTitle">Analiza grafa</h3>
+        <button onclick="analizirajNivo()" style="background:#28a745; margin-top: 6px;">Pokreni Hamilton analizu</button>
+        <div id="rezultat" style="margin-top: 6px; font-weight: bold; color: #333; word-break: break-all;"></div>
+
+        <h4>Ciklusi</h4>
+        <label>Dužina ciklusa (broj veza):
+            <input id="cycleLength" type="number" min="3" max="3" value="3">
+        </label>
+        <button id="cyclesButton" type="button" onclick="pronadjiCikluse()">Pronađi cikluse</button>
+        <output id="cyclesResult" aria-live="polite"></output>
+
+        <h4>Najkraći put</h4>
+        <div class="row">
+            <label>Od ostrva:
+                <input id="pathStart" type="number" min="1" value="1">
             </label>
-            <button id="cyclesButton" type="button" onclick="pronadjiCikluse()">Pronađi cikluse</button>
-            <output id="cyclesResult" aria-live="polite"></output>
-
-            <h4>Najkraći put</h4>
-            <div class="row">
-                <label>Od ostrva:
-                    <input id="pathStart" type="number" min="1" value="1">
-                </label>
-                <label>Do ostrva:
-                    <input id="pathEnd" type="number" min="1" value="2">
-                </label>
-            </div>
-            <label>Najviše koraka (prazno = automatski):
-                <input id="pathMaxSteps" type="number" min="0" placeholder="Automatski">
+            <label>Do ostrva:
+                <input id="pathEnd" type="number" min="1" value="2">
             </label>
-            <p id="pathLimitInfo" aria-live="polite">Automatski limit: 0 koraka</p>
-            <button id="pathButton" type="button" onclick="pronadjiNajkraciPut()">Pronađi najkraći put</button>
-            <output id="pathResult" aria-live="polite"></output>
+        </div>
+        <label>Najviše koraka (prazno = automatski):
+            <input id="pathMaxSteps" type="number" min="0" placeholder="Automatski">
+        </label>
+        <p id="pathLimitInfo" aria-live="polite" style="margin:0; font-size:12px; color:#555;">Automatski limit: 0 koraka</p>
+        <button id="pathButton" type="button" onclick="pronadjiNajkraciPut()">Pronađi najkraći put</button>
+        <output id="pathResult" aria-live="polite"></output>
 
-            <h4>Povezanost i stepen</h4>
-            <button id="componentsButton" type="button" onclick="pronadjiKomponente()">Najveća komponenta i nepovezana ostrva</button>
-            <output id="componentsResult" aria-live="polite"></output>
-            <button id="degreeButton" type="button" onclick="pronadjiNajveciStepen()">Ostrva sa najvećim stepenom</button>
-            <output id="degreeResult" aria-live="polite"></output>
+        <h4>Povezanost i stepen</h4>
+        <button id="componentsButton" type="button" onclick="pronadjiKomponente()">Najveća komponenta i nepovezana ostrva</button>
+        <output id="componentsResult" aria-live="polite"></output>
+        <button id="degreeButton" type="button" onclick="pronadjiNajveciStepen()">Ostrva sa najvećim stepenom</button>
+        <output id="degreeResult" aria-live="polite"></output>
     </section>
 
     <dialog id="openLevelDialog" aria-labelledby="openLevelTitle">
@@ -173,6 +287,6 @@
         </div>
     </dialog>
 
-    <script src="script.js?v=7"></script>
+    <script src="script.js?v=8"></script>
 </body>
 </html>
