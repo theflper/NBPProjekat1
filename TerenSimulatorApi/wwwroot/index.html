@@ -50,9 +50,10 @@
             border: none;
             border-radius: 4px;
         }
-        button:hover { background: #0056b3; }
+        button:hover:not(:disabled) { background: #0056b3; }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
         button.secondary { background: #6c757d; }
-        button.secondary:hover { background: #5a6268; }
+        button.secondary:hover:not(:disabled) { background: #5a6268; }
         input { padding: 7px; width: 100%; }
         .row { display: flex; gap: 8px; }
         .row > * { flex: 1; min-width: 0; }
@@ -91,14 +92,16 @@
             display: flex;
             flex-direction: column;
             gap: 6px;
-            max-height: 240px;
+            max-height: 260px;
             overflow-y: auto;
+            overflow-x: hidden;
             padding: 4px 0;
         }
         .part-search-result {
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
+            width: 100%;
             padding: 6px;
             border: 1px solid #aaa;
             border-radius: 4px;
@@ -110,6 +113,20 @@
             text-align: left;
         }
         .part-search-result:hover { background: #e4efff; }
+        .part-search-result canvas {
+            flex: 0 0 auto;
+            width: 56px;
+            height: 56px;
+            object-fit: contain;
+            border: 1px solid #ccc;
+            background: #fff;
+        }
+        .part-search-result span {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
         .parts-link {
             text-align: center;
             padding: 9px;
@@ -121,42 +138,68 @@
         }
         .parts-link:hover { background: #146c43; }
 
-        #levelBackups { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+        #levelBackups {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 340px;
+            overflow-y: auto;
+            overflow-x: visible;
+        }
         .backup-item {
             position: relative;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             gap: 6px;
-            padding: 6px;
+            padding: 8px;
             border: 1px solid #bbb;
             border-radius: 4px;
             background: white;
         }
-        .backup-name { flex: 1; min-width: 0; }
-        .backup-preview { position: relative; flex: none; }
-        .backup-preview-button { min-width: 36px; padding: 6px; background: #6c757d; }
+        .backup-source {
+            flex: 1 1 100%;
+            margin: 0;
+            color: #555;
+            font-size: 12px;
+        }
+        .backup-name {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .backup-preview {
+            position: relative;
+            flex: 0 0 auto;
+        }
+        .backup-preview-button {
+            min-width: 36px;
+            padding: 6px;
+            background: #6c757d;
+            white-space: nowrap;
+        }
         .backup-preview-popup {
             display: none;
-            position: absolute;
-            z-index: 5;
-            top: 0;
-            right: 42px;
+            position: fixed;
+            z-index: 9999;
             width: max-content;
             max-width: 240px;
             padding: 8px;
             border: 1px solid #555;
             border-radius: 4px;
             background: white;
-            box-shadow: 0 2px 8px #0004;
+            box-shadow: 0 4px 14px #0003;
         }
+        .backup-preview.is-open .backup-preview-popup,
         .backup-preview:hover .backup-preview-popup,
-        .backup-preview:focus-within .backup-preview-popup { display: block; }
+        .backup-preview:focus-within .backup-preview-popup {
+            display: block;
+        }
         .backup-preview-popup p { margin: 0 0 6px; font-size: 12px; }
         .backup-preview-popup canvas { max-width: 220px; max-height: 220px; }
-        .backup-save-copy { flex: none; padding: 7px; background: #198754; }
-        .backup-discard { flex: none; padding: 7px; background: #b02a37; }
-        .backup-discard:hover { background: #842029; }
+        .backup-actions { flex-basis: 100%; display: flex; gap: 6px; }
+        .backup-save-copy { flex: 1; padding: 7px 8px; background: #198754; }
+        .backup-discard { flex: 1; padding: 7px 8px; background: #b02a37; }
+        .backup-discard:hover:not(:disabled) { background: #842029; }
         .backup-source, .backup-status { flex-basis: 100%; margin: 0; color: #555; font-size: 12px; }
         .backup-name-status { color: #a15c00; }
         .backup-name-status:empty { display: none; }
@@ -175,7 +218,7 @@
         #levelListMessage { margin: 0; padding: 12px; color: #555; }
         .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
         .dialog-actions #deleteSelectedLevel { margin-right: auto; background: #b02a37; }
-        .dialog-actions #deleteSelectedLevel:hover { background: #842029; }
+        .dialog-actions #deleteSelectedLevel:hover:not(:disabled) { background: #842029; }
 
         @media (max-width: 1360px) {
             body { grid-template-columns: 220px minmax(380px, 1fr) 250px; }
@@ -266,6 +309,18 @@
         <button id="pathButton" type="button" onclick="pronadjiNajkraciPut()">Pronađi najkraći put</button>
         <output id="pathResult" aria-live="polite"></output>
 
+        <h4>Dostižnost po nivoima (max 10)</h4>
+        <div class="row">
+            <label>Od ostrva:
+                <input id="reachStart" type="number" min="1" value="1">
+            </label>
+            <label>Max koraka:
+                <input id="reachMaxSteps" type="number" min="1" max="10" value="3">
+            </label>
+        </div>
+        <button id="reachButton" type="button" onclick="pronadjiDostiznostPoNivoima()">Proveri dostižnost</button>
+        <output id="reachResult" aria-live="polite"></output>
+
         <h4>Povezanost i stepen</h4>
         <button id="componentsButton" type="button" onclick="pronadjiKomponente()">Najveća komponenta i nepovezana ostrva</button>
         <output id="componentsResult" aria-live="polite"></output>
@@ -287,6 +342,6 @@
         </div>
     </dialog>
 
-    <script src="script.js?v=8"></script>
+    <script src="script.js?v=10"></script>
 </body>
 </html>

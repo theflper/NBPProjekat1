@@ -291,7 +291,17 @@ namespace TerenSimulatorApi.Controllers
             var rezultat = await _neo4jService.PronadjiNajveciStepenAsync(naziv, cancellationToken);
             return Ok(rezultat);
         }
-
+        [HttpGet("analiza/{nazivNivoa}/dostiznost")]
+        public async Task<ActionResult<ReachabilityByLevelsResponse>> DostiznostPoNivoima(
+            string nazivNivoa,
+            [FromQuery] int od,
+            [FromQuery] int maxKoraka = 3,
+            CancellationToken cancellationToken = default)
+        {
+            var rezultat = await _neo4jService.PronadjiDostiznostPoNivoimaAsync(
+                nazivNivoa, od, maxKoraka, cancellationToken);
+            return Ok(rezultat);
+        }
         private static PodaciGrida AnalizirajGrid(PodaciGrida podaci)
         {
             var teren = new Teren(podaci.Sirina, podaci.Visina, podaci.ToByteArray());

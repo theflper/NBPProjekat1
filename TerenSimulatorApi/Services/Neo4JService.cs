@@ -466,5 +466,83 @@ namespace TerenSimulatorApi.Services
                 return new MaximumDegreeResponse(0, svaOstrva);
             });
         }
+        public async Task<ReachabilityByLevelsResponse> PronadjiDostiznostPoNivoimaAsync(
+            string nazivNivoa,
+            int pocetakId,
+            int maksimalnoKoraka,
+            CancellationToken cancellationToken)
+        {
+            /*
+            neo4j Cypher upit u jednom prolazu, stara ideja dosta spor
+            putevi su dubine 10 u upitu samo demonstrativno jer je to max
+            - MATCH (start:Ostrvo {nivo: $nivo, id: $pocetakId})
+            - MATCH path = (start)-[:POVEZAN_MOSTOM*1..10]-(cilj:Ostrvo {nivo: $nivo})
+            - WHERE cilj.id <> start.id
+            -   AND all(node IN nodes(path) WHERE node.nivo = $nivo)
+            -   AND length(path) <= $maxKoraka
+            - WITH cilj.id AS id, min(length(path)) AS distanca
+            - WITH distanca, collect(DISTINCT id) AS ids
+            - ORDER BY distanca ASC
+            - UNWIND range(1, $maxKoraka) AS korak
+            - OPTIONAL MATCH (d:Ostrvo {nivo: $nivo})
+            - RETURN distanca, ids
+            */
+            int limitDubine = Math.Clamp(maksimalnoKoraka, 1, 10);
+
+            using var session = _driver.AsyncSession(c => c.WithDatabase("neo4j"));
+            return await session.ExecuteReadAsync(async tx =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // Provera da početno ostrvo postoji u datom nivou.
+                var startCursor = await tx.RunAsync(
+                    "MATCH (o:Ostrvo {nivo: $nivo, id: $id}) RETURN count(o) AS cnt",
+                    new { nivo = nazivNivoa, id = pocetakId });
+
+                if (!await startCursor.FetchAsync() || Convert.ToInt32(startCursor.Current["cnt"]) == 0)
+                {
+                    return new ReachabilityByLevelsResponse(pocetakId, limitDubine, new List<List<int>>());
+                }
+
+                var posecena = new HashSet<int> { pocetakId };
+                var trenutniNivo = new List<int> { pocetakId };
+                var nivoiRezultata = new List<List<int>>();
+
+                const string neighborsQuery = @"
+                    UNWIND $frontier AS id
+                    MATCH (:Ostrvo {nivo: $nivo, id: id})-[:POVEZAN_MOSTOM]-(sused:Ostrvo {nivo: $nivo})
+                    RETURN DISTINCT sused.id AS id";
+
+                for (int dubina = 1; dubina <= limitDubine; dubina++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (trenutniNivo.Count == 0) break;
+
+                    var cursor = await tx.RunAsync(neighborsQuery, new
+                    {
+                        nivo = nazivNivoa,
+                        frontier = trenutniNivo
+                    });
+
+                    var sledeciNivo = new List<int>();
+                    while (await cursor.FetchAsync())
+                    {
+                        int susedId = Convert.ToInt32(cursor.Current["id"]);
+                        if (posecena.Add(susedId))
+                        {
+                            sledeciNivo.Add(susedId);
+                        }
+                    }
+
+                    sledeciNivo.Sort();
+                    if (sledeciNivo.Count == 0) break;
+
+                    nivoiRezultata.Add(sledeciNivo);
+                    trenutniNivo = sledeciNivo;
+                }
+
+                return new ReachabilityByLevelsResponse(pocetakId, limitDubine, nivoiRezultata);
+            });
+        }
     }
 }

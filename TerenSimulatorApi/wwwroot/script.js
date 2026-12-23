@@ -21,12 +21,12 @@ let istorijaId = `${sessionId}:grid:${crypto.randomUUID()}`;
 
 // Inicijalizacija grida
 async function inicijalizujGrid() {
-    M = Math.max(7, Math.min(25, Number(document.getElementById("inputM").value) || 8));
-    N = Math.max(7, Math.min(25, Number(document.getElementById("inputN").value) || 8));
+    M = Math.max(7, Math.min(20, Number(document.getElementById("inputM").value) || 8));
+    N = Math.max(7, Math.min(20, Number(document.getElementById("inputN").value) || 8));
     document.getElementById("inputM").value = M;
     document.getElementById("inputN").value = N;
     let ukupnoCelija = M * N;
-    bitMemorija = new Array(ukupnoCelija).fill(0); // Jedan int po ćeliji; pakovanje radi API za Redis.
+    bitMemorija = new Array(ukupnoCelija).fill(0);
     ostrva = [];
     istorijaId = `${sessionId}:grid:${crypto.randomUUID()}`;
     resetujFormuAnalizeGrafa();
@@ -55,10 +55,10 @@ function iscrtajTeren() {
         for (let x = 0; x < M; x++) {
             let st = vratiStanje(x, y);
 
-            if (st === 0) ctx.fillStyle = "#2e8b57";      // Kopno (Zeleno)
-            else if (st === 1) ctx.fillStyle = "#808080"; // Most (Sivo)
-            else if (st === 2) ctx.fillStyle = "#87ceeb"; // Voda (Plavo)
-            else ctx.fillStyle = "#f2cf5b";               // Neodređeno
+            if (st === 0) ctx.fillStyle = "#2e8b57";
+            else if (st === 1) ctx.fillStyle = "#808080";
+            else if (st === 2) ctx.fillStyle = "#87ceeb";
+            else ctx.fillStyle = "#f2cf5b";
 
             ctx.fillRect(x * celijaW, y * celijaH, celijaW, celijaH);
             ctx.strokeStyle = "#ccc";
@@ -95,27 +95,26 @@ function iscrtajTeren() {
         ctx.lineWidth = 1;
     }
 
-    // Crtanje rednih brojeva ostrva u centru
+    const r = Math.max(8, Math.min(14, Math.min(celijaW, celijaH) * 0.38));
     ostrva.forEach(o => {
         let cx = (o.minX + o.maxX + 1) * celijaW / 2;
         let cy = (o.minY + o.maxY + 1) * celijaH / 2;
 
         ctx.beginPath();
-        ctx.arc(cx, cy, 14, 0, 2 * Math.PI);
+        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
         ctx.fillStyle = "white";
         ctx.fill();
         ctx.strokeStyle = "black";
         ctx.stroke();
 
         ctx.fillStyle = "black";
-        ctx.font = "bold 13px Segoe UI";
+        ctx.font = `bold ${Math.max(10, Math.round(r * 0.95))}px Segoe UI`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(o.id, cx, cy);
     });
 }
 
-// Levi klik postavlja vodu, desni most.
 function obradiKlik(e) {
     if (istorijaAkcijaUToku || (e.button !== 0 && e.button !== 2)) return;
     let rect = canvas.getBoundingClientRect();
@@ -144,11 +143,8 @@ canvas.addEventListener("dragleave", e => {
     iscrtajTeren();
 });
 canvas.addEventListener("drop", primeniPrevuceniDeo);
-canvas.addEventListener("contextmenu", e => {
-    e.preventDefault();
-});
+canvas.addEventListener("contextmenu", e => e.preventDefault());
 
-// Poziv API-ja za analizu i osvežavanje ostrva
 async function osveziOstrva(prethodnoGrid = null) {
     let payload = {
         sirina: M,
@@ -197,12 +193,9 @@ async function snimiNivo() {
         return;
     }
     zapamtiNazivNivoa(naziv);
-    
-    // Bezbedna provera: podržava i ugnježdeni format i direktan povratni objekat
     let stvarniPodaci = data.data ? data.data : data;
     ostrva = stvarniPodaci.ostrva || [];
     await osveziBrojOstrvaGrafa();
-    
     iscrtajTeren();
     await osveziNivoBackupove();
     alert(data.poruka || "Nivo je uspešno sačuvan u Redis i Neo4j!");
@@ -216,7 +209,7 @@ async function snimiNivoAs() {
     }
 }
 
-function zapamtiNazivNivoa(naziv) {
+function zapamtiNazivNivoa() {
     nivoiCache = null;
 }
 
@@ -303,11 +296,11 @@ async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.tr
     }
 
     let data = await res.json();
-    const sirina = Math.max(7, data.sirina);
-    const visina = Math.max(7, data.visina);
+    const sirina = Math.max(7, Math.min(20, data.sirina));
+    const visina = Math.max(7, Math.min(20, data.visina));
     bitMemorija = new Array(sirina * visina).fill(0);
-    for (let y = 0; y < data.visina; y++) {
-        for (let x = 0; x < data.sirina; x++) {
+    for (let y = 0; y < Math.min(visina, data.visina); y++) {
+        for (let x = 0; x < Math.min(sirina, data.sirina); x++) {
             bitMemorija[y * sirina + x] = data.gridBitMemorija[y * data.sirina + x];
         }
     }
@@ -320,7 +313,6 @@ async function ucitajNivo(naziv = document.getElementById("nazivNivoa").value.tr
     if (sirina !== data.sirina || visina !== data.visina) {
         await osveziOstrva();
     }
-    
     document.getElementById("inputM").value = M;
     document.getElementById("inputN").value = N;
     iscrtajTeren();
@@ -338,7 +330,6 @@ document.getElementById("openSelectedLevel").addEventListener("click", async () 
         document.getElementById("openLevelDialog").close();
     }
 });
-
 document.getElementById("deleteSelectedLevel").addEventListener("click", async () => {
     if (!izabraniNivo || !confirm(`Obrisati nivo „${izabraniNivo}“? Biće sačuvan u rezervnim kopijama.`)) return;
     try {
@@ -407,6 +398,7 @@ async function osveziNivoBackupove() {
             const proveraNaziva = document.createElement("span");
             proveraNaziva.className = "backup-name-status";
             status.append(odbrojavanje, document.createTextNode(" · "), proveraNaziva);
+
             let proveraNazivaZahtev = 0;
             let tajmerProvereNaziva = null;
             naziv.addEventListener("input", () => {
@@ -451,20 +443,48 @@ async function osveziNivoBackupove() {
             const previewCanvas = document.createElement("canvas");
             popup.append(popupTekst, previewCanvas);
             pregledWrap.append(pregledDugme, popup);
-            pregledWrap.addEventListener("mouseenter", () => ucitajPregledBackupa(backup.id, popupTekst, previewCanvas));
-            pregledWrap.addEventListener("focusin", () => ucitajPregledBackupa(backup.id, popupTekst, previewCanvas));
+
+            const pozicionirajPopup = () => {
+                const r = pregledDugme.getBoundingClientRect();
+                const popupW = 240;
+                const left = Math.max(12, r.left - popupW - 8);
+                const top = Math.min(window.innerHeight - 260, Math.max(12, r.top));
+                popup.style.left = `${left}px`;
+                popup.style.top = `${top}px`;
+            };
+
+            const otvoriPregled = () => {
+                pozicionirajPopup();
+                pregledWrap.classList.add("is-open");
+                void ucitajPregledBackupa(backup.id, popupTekst, previewCanvas);
+            };
+
+            const zatvoriPregled = () => {
+                pregledWrap.classList.remove("is-open");
+            };
+
+            pregledWrap.addEventListener("mouseenter", otvoriPregled);
+            pregledWrap.addEventListener("mouseleave", zatvoriPregled);
+            pregledWrap.addEventListener("focusin", otvoriPregled);
+            pregledWrap.addEventListener("focusout", zatvoriPregled);
 
             const kopirajDugme = document.createElement("button");
             kopirajDugme.type = "button";
             kopirajDugme.className = "backup-save-copy";
             kopirajDugme.textContent = "Sačuvaj kopiju";
             kopirajDugme.addEventListener("click", () => sacuvajKopijuBackupa(backup.id, naziv.value, kopirajDugme));
+
             const odbaciDugme = document.createElement("button");
             odbaciDugme.type = "button";
             odbaciDugme.className = "backup-discard";
             odbaciDugme.textContent = "Odbaci";
             odbaciDugme.addEventListener("click", () => odbaciNivoBackup(backup.id));
-            kartica.append(izvor, naziv, pregledWrap, kopirajDugme, odbaciDugme, status);
+
+            const akcije = document.createElement("div");
+            akcije.className = "backup-actions";
+            akcije.append(kopirajDugme, odbaciDugme);
+
+            kartica.append(izvor, naziv, pregledWrap, akcije, status);
             lista.append(kartica);
         }
     } catch (err) {
@@ -651,7 +671,7 @@ async function pretraziDelove(pretraga = "") {
         poruka.textContent = delovi.length
             ? `Pronađeno delova: ${delovi.length}. Prevuci deo na grid.`
             : "Nema pronađenih delova.";
-        const velicinaCelije = Math.max(12, canvas.getBoundingClientRect().width / M);
+        const velicinaCelije = 8;
         for (const deo of delovi) {
             const kartica = document.createElement("button");
             kartica.type = "button";
@@ -692,8 +712,7 @@ async function osveziSkorasnjeDelove() {
             kartica.className = "recent-part";
             kartica.title = `${deo.naziv} (${deo.sirina}×${deo.visina}) — prevuci na grid`;
             const pregled = document.createElement("canvas");
-            const velicinaCelije = 10;
-            nacrtajPregledDela(pregled, deo, velicinaCelije);
+            nacrtajPregledDela(pregled, deo, 10);
             const naziv = document.createElement("span");
             naziv.textContent = `${deo.naziv} (${deo.sirina}×${deo.visina})`;
             kartica.append(pregled, naziv);
@@ -760,18 +779,16 @@ async function primeniPrevuceniDeo(e) {
 }
 
 function resetujFormuAnalizeGrafa() {
-    const cycleLength = document.getElementById("cycleLength");
-    const pathStart = document.getElementById("pathStart");
-    const pathEnd = document.getElementById("pathEnd");
-    const pathMaxSteps = document.getElementById("pathMaxSteps");
-
-    cycleLength.value = "3";
-    pathStart.value = "1";
-    pathEnd.value = "2";
-    pathMaxSteps.value = "";
+    document.getElementById("cycleLength").value = "3";
+    document.getElementById("pathStart").value = "1";
+    document.getElementById("pathEnd").value = "2";
+    document.getElementById("pathMaxSteps").value = "";
+    document.getElementById("reachStart").value = "1";
+    document.getElementById("reachMaxSteps").value = "3";
 
     document.getElementById("cyclesResult").textContent = "";
     document.getElementById("pathResult").textContent = "";
+    document.getElementById("reachResult").textContent = "";
     document.getElementById("componentsResult").textContent = "";
     document.getElementById("degreeResult").textContent = "";
     document.getElementById("pathLimitInfo").textContent = "Automatski limit: 0 koraka";
@@ -788,14 +805,19 @@ function azurirajGraniceAnalize() {
 
     let pathStart = document.getElementById("pathStart");
     let pathEnd = document.getElementById("pathEnd");
+    let reachStart = document.getElementById("reachStart");
     let najveciId = graphIslandIds.length ? Math.max(...graphIslandIds) : 1;
     pathStart.max = String(najveciId);
     pathEnd.max = String(najveciId);
+    reachStart.max = String(najveciId);
     if (!graphIslandIds.includes(Number(pathStart.value)) && graphIslandIds.length) {
         pathStart.value = String(graphIslandIds[0]);
     }
     if (!graphIslandIds.includes(Number(pathEnd.value)) && graphIslandIds.length) {
         pathEnd.value = String(graphIslandIds[Math.min(1, graphIslandIds.length - 1)]);
+    }
+    if (!graphIslandIds.includes(Number(reachStart.value)) && graphIslandIds.length) {
+        reachStart.value = String(graphIslandIds[0]);
     }
     let maxSteps = Math.max(0, brojOstrva - 1);
     let pathMaxSteps = document.getElementById("pathMaxSteps");
@@ -806,6 +828,7 @@ function azurirajGraniceAnalize() {
     document.getElementById("pathLimitInfo").textContent =
         `Automatski limit: ${maxSteps} koraka (${brojOstrva} ostrva)`;
     document.getElementById("pathButton").disabled = brojOstrva < 2;
+    document.getElementById("reachButton").disabled = brojOstrva === 0;
     document.getElementById("componentsButton").disabled = brojOstrva === 0;
     document.getElementById("degreeButton").disabled = brojOstrva === 0;
 }
@@ -887,6 +910,37 @@ async function pronadjiNajkraciPut() {
     );
 }
 
+async function pronadjiDostiznostPoNivoima() {
+    await osveziBrojOstrvaGrafa();
+    const od = Number(document.getElementById("reachStart").value);
+    const rawMax = Number(document.getElementById("reachMaxSteps").value);
+    const maxKoraka = Math.max(1, Math.min(10, Number.isFinite(rawMax) ? rawMax : 1));
+    document.getElementById("reachMaxSteps").value = String(maxKoraka);
+
+    if (!graphIslandIds.includes(od)) {
+        document.getElementById("reachResult").textContent = "Izaberite ID početnog ostrva iz sačuvanog nivoa.";
+        return;
+    }
+
+    const query = new URLSearchParams({
+        od: String(od),
+        maxKoraka: String(maxKoraka)
+    });
+
+    prikaziRezultatAnalize(
+        "reachResult",
+        `/api/teren/analiza/${nivoZaAnalizu()}/dostiznost?${query}`,
+        data => {
+            const levels = Array.isArray(data.levels) ? data.levels : [];
+            if (levels.length === 0) {
+                return `Od ostrva ${data.startIslandId} nema dostižnih suseda u najviše ${data.maxSteps} koraka.`;
+            }
+            const redovi = levels.map((cvorovi, idx) => `Nivo ${idx + 1}: [${cvorovi.join(", ")}]`);
+            return `Od ostrva ${data.startIslandId} (max ${data.maxSteps} koraka):\n${redovi.join("\n")}`;
+        }
+    );
+}
+
 function pronadjiKomponente() {
     prikaziRezultatAnalize(
         "componentsResult",
@@ -953,16 +1007,12 @@ async function analizirajNivo() {
     }
 }
 
-// HVATANJE TASTATURSKIH PREČICA U BROWSER-U (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+Z, Ctrl+Y)
 document.addEventListener("keydown", function(e) {
     if (e.ctrlKey || e.metaKey) {
         if (e.key === 's' || e.key === 'S') {
             e.preventDefault();
-            if (e.shiftKey) {
-                snimiNivoAs();
-            } else {
-                snimiNivo();
-            }
+            if (e.shiftKey) snimiNivoAs();
+            else snimiNivo();
         } else if (e.key === 'o' || e.key === 'O') {
             e.preventDefault();
             otvoriDijalogNivoa();
@@ -985,6 +1035,7 @@ document.getElementById("partSearch").addEventListener("input", e => {
     }
     tajmerPretrageDelova = setTimeout(() => pretraziDelove(pretraga), 250);
 });
+
 async function izvrsiUndo() {
     await izvrsiIstorijskiKorak("undo");
 }
@@ -1027,7 +1078,7 @@ async function izvrsiIstorijskiKorak(akcija) {
         istorijaAkcijaUToku = false;
     }
 }
-// Pokretanje inicijalnog stanja
+
 inicijalizujGrid();
 osveziBrojOstrvaGrafa();
 osveziNivoBackupove();
