@@ -327,35 +327,88 @@ namespace TerenSimulatorApi.Services
         public async Task<List<DeoTerenaDto>> PretraziDeloveAsync(string pretraga = "")
         {
             string trimmedSearch = pretraga.Trim();
-            if (string.IsNullOrWhiteSpace(trimmedSearch)) return new List<DeoTerenaDto>();
+            if (string.IsNullOrWhiteSpace(trimmedSearch))
+                return new List<DeoTerenaDto>();
 
             var db = GetDb();
-            var matchingEntries = new List<SortedSetEntry>();
-            // Redis sorted set nema indeks po podnizu, pa se nazivi iz indeksa skeniraju i filtriraju u aplikaciji.
-            await foreach (SortedSetEntry entry in db.SortedSetScanAsync(PartIndexKey, pageSize: 500))
-            {
-                if (entry.Element.ToString().Contains(trimmedSearch, StringComparison.OrdinalIgnoreCase))
-                {
-                    matchingEntries.Add(entry);
-                }
-            }
 
-            var tasks = matchingEntries
-                .OrderByDescending(entry => entry.Score)
-                .Select(entry => UcitajDeoAsync(entry.Element.ToString()));
-            var results = await Task.WhenAll(tasks);
-            return results.Where(deo => deo != null).Select(deo => deo!).ToList();
+           //poziv za pretragu u redisu
+            SortedSetEntry[] entries = await db.SortedSetRangeByRankWithScoresAsync(
+                PartIndexKey, 0, -1, Order.Descending);
+
+            // Filtriranje u C# prvo prefiks, pa podniz
+            var matchingEntries = entries
+                .Where(e =>
+                {
+                    string name = e.Element.ToString();
+                    return name.Contains(trimmedSearch, StringComparison.OrdinalIgnoreCase);
+                })
+                .OrderByDescending(e => e.Score)
+                .ToList();
+
+            if (matchingEntries.Count == 0)
+                return new List<DeoTerenaDto>();
+
+            //Batch / pipeline čitanje hash-eva umesto N odvojenih mrežnih rundi
+            return await UcitajDeloveBatchAsync(
+                db,
+                matchingEntries.Select(e => e.Element.ToString()).ToList());
         }
 
         public async Task<List<DeoTerenaDto>> UcitajSkorasnjeDeloveAsync()
         {
             var db = GetDb();
-            // Čita se najviše pet poslednje korišćenih imena, pa se njihovi podaci učitavaju iz hash ključeva.
             RedisValue[] names = await db.SortedSetRangeByRankAsync(
                 RecentPartsKey, 0, 4, Order.Descending);
-            var tasks = names.Select(name => UcitajDeoAsync(name.ToString()));
-            var results = await Task.WhenAll(tasks);
-            return results.Where(deo => deo != null).Select(deo => deo!).ToList();
+
+            if (names.Length == 0)
+                return new List<DeoTerenaDto>();
+
+            return await UcitajDeloveBatchAsync(
+                db,
+                names.Select(n => n.ToString()).ToList());
+        }
+        private async Task<List<DeoTerenaDto>> UcitajDeloveBatchAsync(
+            IDatabase db,
+            List<string> normalizedNames)
+        {
+            IBatch batch = db.CreateBatch();
+            var getTasks = new Task<RedisValue[]>[normalizedNames.Count];
+
+            for (int i = 0; i < normalizedNames.Count; i++)
+            {
+                getTasks[i] = batch.HashGetAsync(
+                    PartKey(normalizedNames[i]),
+                    new RedisValue[] { "naziv", "podaci" });
+            }
+
+            batch.Execute();
+            RedisValue[][] allValues = await Task.WhenAll(getTasks);
+
+            var rezultat = new List<DeoTerenaDto>(normalizedNames.Count);
+            for (int i = 0; i < normalizedNames.Count; i++)
+            {
+                RedisValue[] values = allValues[i];
+                if (values.Length != 2 || values[0].IsNullOrEmpty || values[1].IsNullOrEmpty)
+                    continue;
+
+                byte[] packed = (byte[]?)values[1] ?? Array.Empty<byte>();
+                if (!RaspakujDeo(packed, out int sirina, out int visina, out int[] grid))
+                {
+                    throw new InvalidOperationException(
+                        $"Redis zapis dela '{normalizedNames[i]}' je neispravan.");
+                }
+
+                rezultat.Add(new DeoTerenaDto
+                {
+                    Naziv = values[0].ToString(),
+                    Sirina = sirina,
+                    Visina = visina,
+                    GridBitMemorija = grid
+                });
+            }
+
+            return rezultat;
         }
 
         public async Task<bool> ZabeleziKoriscenjeDelaAsync(string naziv)
